@@ -632,157 +632,248 @@
     })();
 
     // ---------- Matrix text (CCTV) ----------
-    // Each word is packed with small ASCII characters in a few sizes, then code rains through it.
-    // The real text stays underneath, invisible, so links and screen readers still work.
+    // The words are shown on a fine grid of glowing dots, like a close-up of an old monitor.
+    // Light drifts through them, small 0s and 1s sit on a wider grid on top, bright spots burn
+    // to white, and edges split into red and cyan. The real text stays underneath for links.
     const matrix = (() => {
-      const canvas = document.querySelector('.matrix'), x = canvas.getContext('2d');
-      const GLYPHS = '01234567890123456789ABCDEFGHJKLMNPRSTUVXYZ#$%&*+=<>/?:;';
-      const TONES = ['#0f7a37', '#17a048', '#22c65a', '#35e36d', '#78f79c', '#e2ffe9'];
+      const canvas = document.querySelector('.matrix');
+      const off = { toggle() {}, redraw() {} };
+      const gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false });
+      if (!gl) return off;
+
+      const VERT = `#version 300 es
+        void main() {
+          vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+          gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+        }`;
+      const FRAG = `#version 300 es
+        precision highp float;
+        uniform sampler2D uWord, uDigits;
+        uniform vec4 uBox;            // word sheet on screen: x, y, w, h (px)
+        uniform vec4 uHover;          // hovered link: x0, y0, x1, y1 (px)
+        uniform float uH, uDpr, uDot, uTime, uSplit, uBig;
+        out vec4 frag;
+
+        float hash(vec2 p) {
+          p = fract(p * vec2(123.34, 456.21));
+          p += dot(p, p + 45.32);
+          return fract(p.x * p.y);
+        }
+        float noise(vec2 p) {
+          vec2 i = floor(p), f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
+        }
+        // x: letter shape, y: glow around it
+        vec2 word(vec2 p) {
+          vec2 uv = (p - uBox.xy) / uBox.zw;
+          if (uv.y < 0.0 || uv.y > 1.0) return vec2(0.0);
+          return textureLod(uWord, uv, 0.0).rg;
+        }
+        // Slow clouds of light moving through the words
+        float glow(vec2 p) {
+          vec2 q = p * vec2(0.0062, 0.011);
+          float n = noise(q + vec2(uTime * 0.16, -uTime * 0.05)) * 0.62
+                  + noise(q * 2.3 - vec2(uTime * 0.11, uTime * 0.13)) * 0.38;
+          return pow(smoothstep(0.30, 0.80, n), 1.4);
+        }
+        float level(vec2 p, float g) {
+          vec2 w = word(p);
+          return w.x * (0.50 + 0.50 * g) + (1.0 - w.x) * w.y * (0.10 + 0.34 * g);
+        }
+        vec3 ramp(float l) {
+          vec3 c = mix(vec3(0.0, 0.10, 0.045), vec3(0.06, 0.52, 0.24), smoothstep(0.02, 0.36, l));
+          c = mix(c, vec3(0.17, 0.88, 0.45), smoothstep(0.34, 0.66, l));
+          return mix(c, vec3(0.90, 1.0, 0.95), smoothstep(0.76, 1.02, l));
+        }
+        float digit(vec2 p, float size, float seed, float speed) {
+          vec2 cell = floor(p / size), f = fract(p / size);
+          float bit = step(0.5, hash(cell + seed + floor(uTime * speed + hash(cell + 7.0) * 9.0)));
+          return texture(uDigits, vec2((f.x + bit) * 0.5, f.y)).r;
+        }
+
+        void main() {
+          vec2 p = vec2(gl_FragCoord.x, uH - gl_FragCoord.y) / uDpr;
+          vec2 near = word(p);
+          if (near.y < 0.004 && near.x < 0.004) { frag = vec4(0.0); return; }
+
+          // Dots: bigger and brighter where there is more light
+          vec2 id = floor(p / uDot), c = (id + 0.5) * uDot;
+          float g = glow(c);
+          float flick = 0.90 + 0.20 * hash(id + floor(uTime * 9.0));
+          vec3 l = vec3(level(c - vec2(uSplit, 0.0), g), level(c, g), level(c + vec2(uSplit, 0.0), g)) * flick;
+          float d = length(p - c) / uDot;
+          vec3 r = 0.20 + 0.42 * clamp(l, 0.0, 1.0);
+          float aa = 0.6 / (uDot * uDpr);
+          vec3 dots = smoothstep(r + aa, r - aa, vec3(d));
+          vec3 col = vec3(ramp(l.r).r, ramp(l.g).g, ramp(l.b).b) * dots;
+          // Hot red-orange and blue fringes where the channels separate
+          col += vec3(1.0, 0.42, 0.05) * max(l.r - l.g, 0.0) * dots.r * 0.7;
+          col += vec3(0.05, 0.40, 1.0) * max(l.b - l.g, 0.0) * dots.b * 0.7;
+
+          // Digits on a grid four dots wide, with a few double-size ones in the title
+          float small = uDot * 4.0, large = small * 2.0;
+          vec2 bigId = floor(p / large);
+          bool isBig = uBig > 0.5 && hash(bigId + 3.1) < 0.16;
+          float size = isBig ? large : small;
+          vec2 dc = (floor(p / size) + 0.5) * size;
+          float dl = level(dc, glow(dc));
+          float on = smoothstep(0.20, 0.42, dl) * step(hash(floor(p / size) + 11.0), 0.86);
+          float ink = digit(p, size, isBig ? 40.0 : 0.0, 0.35) * on * mix(uBig > 0.5 ? 0.55 : 0.25, 1.0, near.x);
+          vec3 tone = mix(vec3(0.22, 1.0, 0.50), vec3(0.02, 0.62, 0.60), smoothstep(0.66, 0.92, dl));
+          col = mix(col, tone, ink * mix(0.80, 0.92, smoothstep(0.6, 0.9, dl)));
+
+          // Faint scanlines
+          col *= 0.86 + 0.14 * step(0.5, fract(p.y / uDot));
+          if (p.x > uHover.x && p.x < uHover.z && p.y > uHover.y && p.y < uHover.w) col = col * 1.35 + 0.10 * dots;
+
+          // Dark screen behind the dots so the words read over the video
+          float back = clamp(max(near.x * 0.94, near.y * 1.5), 0.0, 0.94);
+          col = clamp(col, 0.0, 1.0);
+          frag = vec4(col, max(back, max(col.r, max(col.g, col.b))));
+        }`;
+
+      const prog = gl.createProgram();
+      [[gl.VERTEX_SHADER, VERT], [gl.FRAGMENT_SHADER, FRAG]].forEach(([type, src]) => {
+        const s = gl.createShader(type);
+        gl.shaderSource(s, src);
+        gl.compileShader(s);
+        gl.attachShader(prog, s);
+      });
+      gl.linkProgram(prog);
+      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return off;
+      gl.useProgram(prog);
+      const U = {};
+      ['uWord', 'uDigits', 'uBox', 'uHover', 'uH', 'uDpr', 'uDot', 'uTime', 'uSplit', 'uBig']
+        .forEach(n => { U[n] = gl.getUniformLocation(prog, n); });
+      gl.uniform1i(U.uWord, 0);
+      gl.uniform1i(U.uDigits, 1);
+
+      function texture(source, repeat, old) {
+        const t = old || gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, t);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        return t;
+      }
+
       const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
       const h1 = document.querySelector('h1');
       const rows = Array.from(document.querySelectorAll('.marquee-row'));
-      let on = false, raf = 0, dirty = true, dpr = 1, hovered = null, words = {}, sheets = {}, links = [];
+      let on = false, raf = 0, dirty = true, dpr = 1, dot = 2.5, hovered = null;
+      let title = null, strips = [], digits = null;
 
-      const hash = n => { const s = Math.sin(n * 127.1) * 43758.5453; return s - Math.floor(s); };
-
-      // One sprite sheet per character size: glyphs across, brightness down
-      function sheet(size) {
-        const key = size.toFixed(1);
-        if (sheets[key]) return sheets[key];
-        const cell = Math.ceil(size * 1.9 * dpr), c = document.createElement('canvas');
-        c.width = cell * GLYPHS.length;
-        c.height = cell * TONES.length;
-        const g = c.getContext('2d');
-        g.font = '700 ' + size * 1.16 * dpr + 'px ui-monospace, Menlo, Consolas, monospace';
-        g.textAlign = 'center';
-        g.textBaseline = 'middle';
-        TONES.forEach((tone, j) => {
-          g.fillStyle = tone;
-          g.shadowColor = '#2fdc66';
-          g.shadowBlur = j > 3 ? size * 0.45 * dpr : 0;
-          for (let i = 0; i < GLYPHS.length; i++) g.fillText(GLYPHS[i], (i + 0.5) * cell, (j + 0.53) * cell);
-        });
-        return (sheets[key] = { c, cell });
-      }
-
-      // Pack a word with characters: a few large ones where they fit, small ones everywhere else
-      function pack(el, sizes) {
-        const cs = getComputedStyle(el), range = document.createRange();
-        range.selectNodeContents(el);
-        const r = range.getBoundingClientRect(), text = el.textContent, S = 2;
-        const w = Math.ceil(r.width * S), h = Math.ceil(r.height * S);
+      function sheet(w, h, S) {
         const c = document.createElement('canvas');
-        c.width = w; c.height = h;
-        const g = c.getContext('2d', { willReadFrequently: true });
-        g.scale(S, S);
-        g.font = cs.fontWeight + ' ' + cs.fontSize + ' ' + cs.fontFamily;
-        if ('letterSpacing' in g) g.letterSpacing = cs.letterSpacing;
-        const m = g.measureText(text), asc = m.fontBoundingBoxAscent, desc = m.fontBoundingBoxDescent;
-        g.fillText(text, 0, (r.height - asc - desc) / 2 + asc);
-        const px = g.getImageData(0, 0, w, h).data, W = w + 1;
-        const sum = new Float64Array(W * (h + 1));
-        for (let v = 0; v < h; v++) for (let u = 0, run = 0; u < w; u++) {
-          run += px[(v * w + u) * 4 + 3] / 255;
-          sum[(v + 1) * W + u + 1] = sum[v * W + u + 1] + run;
-        }
-        const used = new Uint8Array(w * h), cells = [];
-        const area = (a, b, cw, ch) => (sum[(b + ch) * W + a + cw] - sum[b * W + a + cw] - sum[(b + ch) * W + a] + sum[b * W + a]) / (cw * ch);
-        const free = (a, b, cw, ch) => {
-          for (let v = b; v < b + ch; v += 2) for (let u = a; u < a + cw; u += 2) if (used[v * w + u]) return false;
-          return true;
-        };
-        sizes.forEach((size, k) => {
-          const last = k === sizes.length - 1;
-          const cw = Math.round(size * 0.7 * S), ch = Math.round(size * 0.92 * S);
-          const du = last ? 1 : 3, dv = last ? 1 : 3;
-          for (let v = 0; v + ch <= h; v += dv) for (let u = 0; u + cw <= w; u += du) {
-            if (area(u, v, cw, ch) < (last ? 0.5 : 0.92)) continue;
-            if (!last && hash(u * 3.7 + v * 91.3 + k) > 0.16) continue;
-            if (!free(u, v, cw, ch)) continue;
-            for (let q = v; q < v + ch; q++) used.fill(1, q * w + u, q * w + u + cw);
-            const id = cells.length + 1;
-            cells.push({ x: (u + cw / 2) / S, y: (v + ch / 2) / S, size, a: hash(id), b: hash(id + 0.37) });
-            u += cw - du;
-          }
-        });
-        // Dim green letter shape behind the characters keeps the word readable over the video
-        const back = document.createElement('canvas'), pad = 14;
-        back.width = w + pad * 2 * S; back.height = h + pad * 2 * S;
-        const k = back.getContext('2d');
-        k.shadowColor = 'rgba(0, 6, 2, 0.95)';
-        k.shadowBlur = 9 * S;
-        for (let i = 0; i < 2; i++) k.drawImage(c, pad * S, pad * S);
-        k.shadowColor = 'transparent';
-        k.globalCompositeOperation = 'source-atop';
-        k.fillStyle = '#0a3d18';
-        k.fillRect(0, 0, back.width, back.height);
-        return { cells, h: r.height, back, pad, bw: back.width / S, bh: back.height / S };
+        c.width = Math.max(1, Math.round(w * S));
+        c.height = Math.max(1, Math.round(h * S));
+        const x = c.getContext('2d');
+        x.fillStyle = '#000';
+        x.fillRect(0, 0, c.width, c.height);
+        x.globalCompositeOperation = 'lighter';
+        return x;
+      }
+      // Letter shape in red, a soft glow around it in green
+      function stamp(x, el, ox, oy, S, blur) {
+        const cs = getComputedStyle(el), range = document.createRange(), text = el.textContent;
+        range.selectNodeContents(el);
+        const r = range.getBoundingClientRect();
+        x.setTransform(S, 0, 0, S, 0, 0);
+        x.font = cs.fontWeight + ' ' + cs.fontSize + ' ' + cs.fontFamily;
+        if ('letterSpacing' in x) x.letterSpacing = cs.letterSpacing;
+        const m = x.measureText(text), asc = m.fontBoundingBoxAscent, desc = m.fontBoundingBoxDescent;
+        const left = r.left - ox, base = r.top - oy + (r.height - asc - desc) / 2 + asc, far = 10000;
+        x.fillStyle = '#f00';
+        x.fillText(text, left, base);
+        x.fillStyle = '#000';
+        x.shadowColor = '#0f0';
+        x.shadowBlur = blur * 2 * S;
+        x.shadowOffsetX = far * S;
+        x.fillText(text, left - far, base);
+        x.shadowColor = 'transparent';
+        x.shadowBlur = x.shadowOffsetX = 0;
       }
 
       function build() {
         dirty = false;
         dpr = Math.min(devicePixelRatio || 1, 2);
+        dot = Math.max(3, Math.round(2 * dpr)) / dpr;
         canvas.width = Math.round(innerWidth * dpr);
         canvas.height = Math.round(innerHeight * dpr);
-        words = {}; sheets = {}; links = [];
-        const big = parseFloat(getComputedStyle(h1).fontSize);
-        const s = Math.max(4.6, Math.min(7.5, big * 0.042));
-        words.title = pack(h1, [s * 2.3, s * 1.6, s * 1.2, s]);
-        rows.forEach(row => {
-          const track = row.firstElementChild, left = track.getBoundingClientRect().left;
-          Array.from(track.children).forEach(a => {
-            const key = a.textContent, z = parseFloat(getComputedStyle(a).fontSize);
-            if (!words[key]) { const q = Math.max(3.8, z * 0.105); words[key] = pack(a, [q * 1.7, q * 1.3, q]); }
-            const range = document.createRange();
-            range.selectNodeContents(a);
-            const b = range.getBoundingClientRect();
-            links.push({ a, track, key, dx: b.left - left, w: b.width, dy: b.top - row.getBoundingClientRect().top, row });
-          });
+
+        const cell = Math.round(dot * 8 * dpr), d = sheet(cell * 2, cell, 1);
+        d.fillStyle = '#fff';
+        d.font = '500 ' + cell * 0.98 + 'px ui-monospace, Menlo, Consolas, monospace';
+        d.textAlign = 'center';
+        d.textBaseline = 'middle';
+        ['0', '1'].forEach((n, i) => d.fillText(n, cell * (i + 0.5), cell * 0.54));
+        gl.activeTexture(gl.TEXTURE1);
+        digits = texture(d.canvas, false, digits);
+        gl.activeTexture(gl.TEXTURE0);
+
+        const range = document.createRange(), pad = 36;
+        range.selectNodeContents(h1);
+        const r = range.getBoundingClientRect(), w = r.width + pad * 2, h = r.height + pad * 2;
+        const x = sheet(w, h, 2);
+        stamp(x, h1, r.left - pad, r.top - pad, 2, 9);
+        title = { tex: texture(x.canvas, false, title && title.tex), pad, w, h, split: Math.min(2, r.height * 0.014) };
+
+        strips = rows.map((row, i) => {
+          const track = row.firstElementChild, t = track.getBoundingClientRect(), b = row.getBoundingClientRect();
+          const links = Array.from(track.children), period = links[6].getBoundingClientRect().left - links[0].getBoundingClientRect().left;
+          const y = sheet(period, b.height, 2);
+          links.slice(0, 6).forEach(a => stamp(y, a, t.left, b.top, 2, 5));
+          return { tex: texture(y.canvas, true, strips[i] && strips[i].tex), period, row, track };
         });
       }
 
-      function draw(word, left, top, t, seed, boost) {
-        x.drawImage(word.back, left - word.pad, top - word.pad, word.bw, word.bh);
-        const drop = Math.max(word.h, 60);
-        for (const c of word.cells) {
-          // Rain: each column falls at its own speed, bright at the head and fading behind it
-          const col = Math.floor(c.x / 7) + seed * 57;
-          const p = t * (0.22 + hash(col) * 0.38) + hash(col + 0.5) * 7 - c.y / drop * 0.8;
-          const f = p - Math.floor(p);
-          let tone = f > 0.965 ? 5 : f > 0.86 ? 4 : f > 0.6 ? 3 : f > 0.3 ? 2 : 1;
-          if (c.b > 0.93) tone = Math.max(0, tone - 1);
-          tone = Math.min(5, tone + boost);
-          const g = Math.floor(hash(Math.floor(t * (0.6 + c.a * 5) + c.b * 9) + c.a * 311) * GLYPHS.length);
-          const s = sheet(c.size), d = s.cell / dpr;
-          x.drawImage(s.c, g * s.cell, tone * s.cell, s.cell, s.cell, left + c.x - d / 2, top + c.y - d / 2, d, d);
-        }
+      // Only the strip of screen around each word is drawn
+      function pass(tex, x, y, w, h, x0, x1, split, big) {
+        const top = Math.max(0, y), bottom = Math.min(innerHeight, y + h);
+        const a = Math.max(0, x0), b = Math.min(innerWidth, x1);
+        if (bottom <= top || b <= a) return;
+        gl.scissor(Math.floor(a * dpr), Math.floor((innerHeight - bottom) * dpr), Math.ceil((b - a) * dpr), Math.ceil((bottom - top) * dpr));
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.uniform4f(U.uBox, x, y, w, h);
+        gl.uniform1f(U.uSplit, split);
+        gl.uniform1f(U.uBig, big);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
       }
 
       function frame(now) {
         raf = on ? requestAnimationFrame(frame) : 0;
         if (!on) return;
         if (dirty) build();
-        const t = still ? 4 : now / 1000;
-        x.setTransform(dpr, 0, 0, dpr, 0, 0);
-        x.clearRect(0, 0, innerWidth, innerHeight);
+        gl.viewport(0, 0, canvas.width, canvas.height);
+        gl.disable(gl.SCISSOR_TEST);
+        gl.clearColor(0, 0, 0, 0);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.enable(gl.SCISSOR_TEST);
+        gl.uniform1f(U.uH, canvas.height);
+        gl.uniform1f(U.uDpr, dpr);
+        gl.uniform1f(U.uDot, dot);
+        gl.uniform1f(U.uTime, still ? 4 : now / 1000 % 3600);
+        const v = hovered && hovered.isConnected ? hovered.getBoundingClientRect() : null;
+        gl.uniform4f(U.uHover, v ? v.left : 0, v ? v.top : 0, v ? v.right : 0, v ? v.bottom : 0);
+
         const range = document.createRange();
         range.selectNodeContents(h1);
-        const r = range.getBoundingClientRect();
-        draw(words.title, r.left, r.top, t, 0, 0);
-        const lefts = new Map(), tops = new Map();
-        rows.forEach(row => {
-          lefts.set(row.firstElementChild, row.firstElementChild.getBoundingClientRect().left);
-          tops.set(row, row.getBoundingClientRect().top);
-        });
-        links.forEach((l, i) => {
-          const left = lefts.get(l.track) + l.dx;
-          if (left > innerWidth || left + l.w < 0) return;
-          draw(words[l.key], left, tops.get(l.row) + l.dy, t, i % 6 + 1, hovered === l.a ? 2 : 0);
+        const r = range.getBoundingClientRect(), x = r.left - title.pad;
+        pass(title.tex, x, r.top - title.pad, title.w, title.h, x, x + title.w, title.split, 1);
+        strips.forEach(s => {
+          const b = s.row.getBoundingClientRect();
+          pass(s.tex, s.track.getBoundingClientRect().left, b.top, s.period, b.height, b.left, b.right, 0.8, 0);
         });
         root.classList.add('matrix-on');
       }
 
-      document.addEventListener('pointerover', e => { hovered = e.target.closest('.marquee-track a'); });
+      if (matchMedia('(hover: hover)').matches) {
+        document.addEventListener('pointerover', e => { hovered = e.target.closest('.marquee-track a'); });
+      }
+      canvas.addEventListener('webglcontextlost', () => { on = false; root.classList.remove('matrix-on'); });
 
       return {
         redraw() { dirty = true; },
