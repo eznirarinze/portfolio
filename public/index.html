@@ -40,42 +40,36 @@
       --ink: #9ed6e6;
     }
 
-    /* Liquid glass: the canvas draws the glass, the real text stays underneath for clicks */
-    .glass {
-      display: none;
-      position: fixed;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      z-index: 101;
-      pointer-events: none;
-    }
-    html[data-theme="aqua"] .glass { display: block; }
-    html[data-theme="aqua"] .site-nav,
-    html[data-theme="aqua"] .site-footer {
-      background: rgba(33, 45, 46, 0.5);
-      -webkit-backdrop-filter: blur(18px) saturate(1.5);
-      backdrop-filter: blur(18px) saturate(1.5);
-    }
-    html[data-theme="aqua"].glass-on .site-nav,
-    html[data-theme="aqua"].glass-on .site-footer,
-    html[data-theme="aqua"].glass-on .marquee-row { border-color: transparent; }
-    html[data-theme="aqua"].glass-on .theme-switch button { border-bottom-color: transparent; }
-    html[data-theme="aqua"].glass-on :is(h1, a, button, .site-footer span) {
-      color: transparent;
-      transition: none;
-    }
-    html[data-theme="aqua"].glass-on h1 { text-shadow: 0 2px 5px rgba(33, 45, 46, 0.45), 0 8px 30px rgba(33, 45, 46, 0.5); }
-    html[data-theme="aqua"].glass-on .marquee-track a { text-shadow: 0 1px 2px rgba(33, 45, 46, 0.7), 0 2px 10px rgba(33, 45, 46, 0.55); }
-
-    /* ---------- 3. CCTV: colors sampled from the CCTV footage ---------- */
+    /* ---------- 3. CCTV: greens sampled from the CCTV footage ---------- */
     html[data-theme="cctv"] {
-      --bg: #35262c;
-      --border: #84594c;
-      --ink-soft: #e99e89;
-      --ink: #f9bab5;
+      --bg: #203025;
+      --border: #42705e;
+      --ink-soft: #76c5a0;
+      --ink: #abdab2;
     }
-    html[data-theme="cctv"] .split-video video { object-position: 50% 38%; }
+    /* Slow endless spin around the TVs; as wide as the screen's diagonal so corners never show */
+    html[data-theme="cctv"] .split-video video {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 142vmax;
+      width: hypot(100vw, 100vh);
+      height: auto;
+      aspect-ratio: 9 / 16;
+      transform-origin: 50% 45%;
+      transform: translate(-50%, -45%);
+      animation: cctv-spin 120s linear infinite;
+      will-change: transform;
+    }
+    @keyframes cctv-spin {
+      from { transform: translate(-50%, -45%) rotate(0deg); }
+      to { transform: translate(-50%, -45%) rotate(360deg); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      html[data-theme="cctv"] .split-video video { animation: none; }
+    }
+
+    html[data-theme="cctv"] :is(h1, .marquee-track a) { text-shadow: 0 1px 3px rgba(0, 0, 0, 0.7), 0 2px 14px rgba(0, 0, 0, 0.6); }
 
     /* ---------- Full-page video layout (Aqua + CCTV) ---------- */
     html:is([data-theme="aqua"], [data-theme="cctv"]) .split-video {
@@ -102,6 +96,45 @@
       border-top-color: var(--ink-soft);
     }
 
+    /* Liquid glass: the canvas draws the glass between the video and the text */
+    .glass {
+      display: none;
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 1;
+      pointer-events: none;
+    }
+    html[data-theme="aqua"] .glass { display: block; }
+    html[data-theme="aqua"] .split-content { z-index: 2; }
+    html[data-theme="aqua"] :is(h1, .site-nav a, .site-footer, .theme-switch button, .marquee-track a) {
+      color: rgba(255, 255, 255, 0.94);
+    }
+    html[data-theme="aqua"] :is(.site-nav, .site-footer) {
+      left: 1.25rem;
+      right: 1.25rem;
+      border: none;
+      border-radius: 30px;
+      padding: 1rem 1.6rem;
+    }
+    html[data-theme="aqua"] .site-nav { top: 1rem; }
+    html[data-theme="aqua"] .site-footer { bottom: 1rem; padding-block: 0.7rem; }
+    html[data-theme="aqua"] .theme-switch { gap: 0.25rem; }
+    html[data-theme="aqua"] .theme-switch button { border: none; padding: 0.4rem 0.95rem; }
+    html[data-theme="aqua"] .marquee-row { border: none; padding: 0.8rem 0; }
+    html[data-theme="aqua"] .marquee-row.reverse { margin-top: -0.4rem; }
+    html[data-theme="aqua"] .split-content h1 { margin-bottom: 0.9rem; font-size: clamp(4.4rem, 10.5vw, 11rem); }
+    html[data-theme="aqua"].glass-on h1 { color: transparent; }
+    html[data-theme="aqua"].glass-on :is(.site-nav, .site-footer) { background: none; }
+    html[data-theme="aqua"].glass-on .marquee-track a { text-shadow: 0 0 10px rgba(8, 30, 38, 0.45); }
+    /* Plain frosted version for browsers that can't run the glass */
+    html[data-theme="aqua"]:not(.glass-on) :is(.site-nav, .site-footer, .marquee-row) {
+      background: rgba(20, 38, 44, 0.45);
+      -webkit-backdrop-filter: blur(20px) saturate(1.4);
+      backdrop-filter: blur(20px) saturate(1.4);
+    }
+
     @media (max-width: 800px) {
       .site-footer { flex-wrap: wrap; row-gap: 0.4rem; }
       .theme-switch {
@@ -118,6 +151,8 @@
       html[data-theme="aqua"] body.home { overflow: hidden; height: 100svh; }
       html[data-theme="aqua"] .split-hero { height: 100svh; }
       html[data-theme="aqua"] .split-content { align-self: end; }
+      html[data-theme="aqua"] :is(.site-nav, .site-footer) { left: 0.75rem; right: 0.75rem; padding-inline: 1.2rem; }
+      html[data-theme="aqua"] .split-hero { padding-bottom: 6.5rem; }
     }
   </style>
   <script>
@@ -230,7 +265,8 @@
     }
 
     // ---------- Liquid glass (Aqua) ----------
-    // Text and lines become a height map; a shader bends the live video through it
+    // Each piece of glass is a flat slab with a curved edge. The shader traces how that
+    // edge bends the live video, then adds frost, a thin rim light and a soft shadow.
     const glass = (() => {
       const canvas = document.querySelector('.glass');
       const off = { toggle() {}, redraw() {} };
@@ -242,199 +278,329 @@
           vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
           gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
         }`;
-      const FRAG = `#version 300 es
+
+      const BLUR = `#version 300 es
         precision highp float;
-        uniform sampler2D uVideo, uStill, uRowA, uRowB;
-        uniform vec2 uSize, uCover;   // canvas px, video cover scale
-        uniform vec4 uA, uB;          // sliding rows: top, height, left, period (px)
-        uniform vec4 uHover;          // x0, y0, x1, y1 (px)
-        uniform float uDpr;
+        uniform sampler2D uSrc;
+        uniform vec2 uStep, uOut;
+        out vec4 frag;
+        void main() {
+          vec2 uv = gl_FragCoord.xy / uOut;
+          vec3 c = vec3(0.0);
+          float t = 0.0;
+          for (int i = -7; i <= 7; i++) {
+            float w = exp(-float(i * i) / 20.0);
+            c += texture(uSrc, uv + uStep * float(i)).rgb * w;
+            t += w;
+          }
+          frag = vec4(c / t, 1.0);
+        }`;
+
+      const GLASS = `#version 300 es
+        precision highp float;
+        const int MAX = 6;
+        uniform sampler2D uVideo, uBlur, uTitle;
+        uniform vec2 uSize, uCover;
+        uniform float uDpr, uEdge;    // pixel ratio, width of the title's curved edge
+        uniform vec4 uTitleBox;       // title distance field: x, y, w, h
+        uniform vec4 uBox[MAX];       // center x, y, half width, half height
+        uniform vec4 uMat[MAX];       // corner radius, edge width, darkness, opacity
         out vec4 frag;
 
-        // r = shape, g = height, b = bevel size
-        vec3 row(sampler2D t, vec4 r, vec2 p) {
-          float y = (p.y - r.x) / r.y;
-          if (y < 0.0 || y > 1.0) return vec3(0.0);
-          return textureLod(t, vec2((p.x - r.z) / r.w, y), 0.0).rgb;
+        float box(vec2 p, vec4 b, float r) {
+          vec2 q = abs(p - b.xy) - b.zw + r;
+          return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
         }
-        vec3 mask(vec2 p) {
-          return max(textureLod(uStill, p / uSize, 0.0).rgb, max(row(uRowA, uA, p), row(uRowB, uB, p)));
+        // x: exact distance to the letter edge, y: the same surface melted smooth
+        vec2 title(vec2 p) {
+          vec2 uv = (p - uTitleBox.xy) / uTitleBox.zw;
+          if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return vec2(99.0);
+          return texture(uTitle, uv).rg;
         }
-        vec3 vid(vec2 p) {
-          vec2 uv = (p / uSize - 0.5) * uCover + 0.5;
-          return texture(uVideo, clamp(uv, 0.002, 0.998)).rgb;
+        vec2 toVideo(vec2 p) {
+          return clamp((p / uSize - 0.5) * uCover + 0.5, 0.002, 0.998);
         }
-        vec3 soft(vec2 p, float r) {
-          return (vid(p) * 2.0 + vid(p + vec2(r, 0.0)) + vid(p - vec2(r, 0.0))
-                + vid(p + vec2(0.0, r)) + vid(p - vec2(0.0, r))) / 6.0;
+
+        // How far light shifts at distance d inside an edge of width w (glass, index 1.5)
+        float bend(float d, float w, float depth) {
+          float u = 1.0 - clamp(-d / w, 0.0, 1.0);
+          float k = max(1.0 - u * u * u * u, 1e-3);
+          float slope = min(depth / w * u * u * u / pow(k, 0.75), 5.0);
+          float a = atan(slope);
+          return tan(a - asin(sin(a) / 1.5)) * depth * (pow(k, 0.25) + 0.9);
+        }
+        // Thin highlight that is brightest facing the light and directly opposite it
+        float rim(float d, vec2 n, float width) {
+          float f = dot(n, normalize(vec2(-0.5, -0.86)));
+          float band = exp(-pow((d + width * 0.75) / width, 2.0));
+          return band * (0.10 + 0.90 * pow(abs(f), 3.0) * (f > 0.0 ? 1.0 : 0.5));
         }
 
         void main() {
-          vec2 p = vec2(gl_FragCoord.x, uSize.y - gl_FragCoord.y);
-          vec3 m = mask(p);
-          if (m.r < 0.01) { frag = vec4(0.0); return; }
+          vec2 p = vec2(gl_FragCoord.x, uSize.y * uDpr - gl_FragCoord.y) / uDpr;
+          vec2 shift = vec2(0.0);
+          float cover = 0.0, frost = 0.0, dark = 0.0, light = 0.0, lift = 0.0, shade = 0.0;
 
-          float s = max(m.b * 16.0, 0.5) * uDpr;
-          float e = max(1.0, s * 0.4);
-          vec2 g = vec2(mask(p + vec2(e, 0.0)).g - mask(p - vec2(e, 0.0)).g,
-                        mask(p + vec2(0.0, e)).g - mask(p - vec2(0.0, e)).g) / (2.0 * e) * s;
-          float slope = clamp(length(g) * 2.6, 0.0, 1.0);
-          vec2 n = -g / max(length(g), 1e-4);
+          for (int i = 0; i < MAX; i++) {
+            vec4 b = uBox[i], m = uMat[i];
+            if (m.w < 0.004) continue;
+            float d = box(p, b, m.x);
+            if (i < 4) shade = max(shade, 0.20 * m.w * exp(-pow(max(box(p - vec2(0.0, 5.0), b, m.x), 0.0) / 15.0, 1.2)));
+            float a = clamp(0.5 - d * uDpr, 0.0, 1.0) * m.w;
+            if (a <= 0.0) continue;
+            vec2 e = vec2(0.5, 0.0);
+            vec2 n = vec2(box(p + e.xy, b, m.x) - box(p - e.xy, b, m.x), box(p + e.yx, b, m.x) - box(p - e.yx, b, m.x));
+            n /= max(length(n), 1e-4);
+            shift -= n * bend(d, m.y, m.y * 1.7) * a;
+            light += rim(d, n, 0.8) * a * (i < 4 ? 0.8 : 0.6);
+            cover = max(cover, a);
+            if (i < 4) { frost = max(frost, (i < 2 ? 0.85 : 0.6) * a); dark = max(dark, m.z * a); }
+            else lift += m.z * a;
+          }
 
-          // Refraction, with red and blue bent by slightly different amounts
-          vec2 bend = g * s * 13.0;
-          float r = s * 0.7;
-          vec3 c = vec3(soft(p + bend * 0.82, r).r, soft(p + bend, r).g, soft(p + bend * 1.18, r).b);
+          float t = title(p).x;
+          if (t < 60.0) {
+            shade = max(shade, 0.26 * exp(-pow(max(title(p - vec2(0.0, 4.0)).x, 0.0) / 11.0, 1.1)));
+            float a = clamp(0.5 - t * uDpr, 0.0, 1.0);
+            if (a > 0.0) {
+              vec2 e = vec2(0.75, 0.0);
+              vec2 gx = title(p + e.xy) - title(p - e.xy), gy = title(p + e.yx) - title(p - e.yx);
+              vec2 n = vec2(gx.x, gy.x), m = vec2(gx.y, gy.y) / 1.5;
+              n /= max(length(n), 1e-4);
+              shift -= m * bend(t, uEdge, uEdge * 2.4) * a;
+              light += rim(t, n, 0.8) * a * 1.15;
+              // Light pooling inside the edge opposite the source
+              light += 0.34 * exp(t / (uEdge * 0.6)) * pow(max(dot(m, normalize(vec2(0.5, 0.86))), 0.0), 1.5) * a;
+              cover = max(cover, a);
+              frost = max(frost, 0.45 * a);
+              lift += 0.34 * a;
+            }
+          }
 
-          // Aqua tint; smaller type gets more of it so it stays readable
-          float px = s / uDpr;
-          float tint = mix(0.88, 0.20, smoothstep(1.0, 6.0, px));
-          vec3 ink = vec3(0.88, 0.98, 1.0);
-          c = mix(c * 1.08 + 0.05, ink, tint);
+          if (cover <= 0.0) { frag = vec4(vec3(0.02, 0.07, 0.09) * shade, shade); return; }
 
-          // Light from the top left, a bounce from the bottom right, darker sides
-          float lit = dot(n, normalize(vec2(-0.55, -0.83)));
-          float big = smoothstep(1.6, 5.0, px);
-          c -= slope * (1.0 - abs(lit)) * 0.22 * big;
-          c += pow(max(lit, 0.0), 1.6) * slope * 0.75;
-          c += pow(max(-lit, 0.0), 2.2) * slope * 0.42 * big;
-          c -= max(-lit, 0.0) * slope * 0.25 * (1.0 - big);
-
-          if (p.x > uHover.x && p.x < uHover.z && p.y > uHover.y && p.y < uHover.w) c = mix(c, vec3(1.0), 0.45);
-          frag = vec4(clamp(c, 0.0, 1.0) * m.r, m.r);
+          vec3 sharp = vec3(texture(uVideo, toVideo(p + shift * 0.97)).r,
+                            texture(uVideo, toVideo(p + shift)).g,
+                            texture(uVideo, toVideo(p + shift * 1.03)).b);
+          vec3 c = mix(sharp, texture(uBlur, toVideo(p + shift)).rgb, frost);
+          c = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, 1.3);
+          c = mix(c, vec3(0.06, 0.13, 0.16), dark);
+          c = mix(c, vec3(1.0), lift);
+          c += light * vec3(0.94, 1.0, 1.0);
+          float alpha = cover + shade * (1.0 - cover);
+          frag = vec4(clamp(c, 0.0, 1.0) * cover + vec3(0.02, 0.07, 0.09) * shade * (1.0 - cover), alpha);
         }`;
 
-      const prog = gl.createProgram();
-      [[gl.VERTEX_SHADER, VERT], [gl.FRAGMENT_SHADER, FRAG]].forEach(([type, src]) => {
-        const sh = gl.createShader(type);
-        gl.shaderSource(sh, src);
-        gl.compileShader(sh);
-        gl.attachShader(prog, sh);
-      });
-      gl.linkProgram(prog);
-      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return off;
-      gl.useProgram(prog);
-      const u = n => gl.getUniformLocation(prog, n);
-      const U = {};
-      ['uSize', 'uCover', 'uA', 'uB', 'uHover', 'uDpr'].forEach(n => { U[n] = u(n); });
-
-      const tex = ['uVideo', 'uStill', 'uRowA', 'uRowB'].map((name, i) => {
-        const t = gl.createTexture();
-        gl.activeTexture(gl.TEXTURE0 + i);
-        gl.bindTexture(gl.TEXTURE_2D, t);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, i > 1 ? gl.REPEAT : gl.CLAMP_TO_EDGE);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-        gl.uniform1i(u(name), i);
-        return t;
-      });
-      function upload(i, src) {
-        gl.activeTexture(gl.TEXTURE0 + i);
-        gl.bindTexture(gl.TEXTURE_2D, tex[i]);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
-      }
-
-      let dpr = 1, on = false, raf = 0, dirty = true, hovered = null;
-      const rows = Array.from(document.querySelectorAll('.marquee-row'));
-
-      function sheet(w, h) {
-        const c = document.createElement('canvas');
-        c.width = Math.max(1, Math.round(w * dpr));
-        c.height = Math.max(1, Math.round(h * dpr));
-        const x = c.getContext('2d');
-        x.fillStyle = '#000';
-        x.fillRect(0, 0, c.width, c.height);
-        x.globalCompositeOperation = 'lighter';
-        return x;
-      }
-      // Draw a shape three times: bevel size (blue), sharp (red), blurred height (green)
-      function stamp(x, box, bevel, draw, replace) {
-        const pad = bevel * 2;
-        x.setTransform(dpr, 0, 0, dpr, 0, 0);
-        x.globalCompositeOperation = replace ? 'source-over' : 'lighten';
-        x.fillStyle = 'rgb(0,0,' + Math.round(bevel * 255 / 16) + ')';
-        x.fillRect(box.x - pad, box.y - pad, box.w + pad * 2, box.h + pad * 2);
-        x.globalCompositeOperation = 'lighter';
-        x.fillStyle = '#f00';
-        draw(0);
-        const far = 10000;
-        x.shadowColor = '#0f0';
-        x.shadowBlur = bevel * 2 * dpr;
-        x.shadowOffsetX = far * dpr;
-        x.fillStyle = '#000';
-        draw(-far);
-        x.shadowColor = 'transparent';
-        x.shadowBlur = x.shadowOffsetX = 0;
-      }
-      function stampText(x, el, ox, oy) {
-        const cs = getComputedStyle(el), size = parseFloat(cs.fontSize);
-        const range = document.createRange();
-        range.selectNodeContents(el);
-        const r = range.getBoundingClientRect();
-        x.font = cs.fontWeight + ' ' + cs.fontSize + ' ' + cs.fontFamily;
-        if ('letterSpacing' in x) x.letterSpacing = cs.letterSpacing === 'normal' ? '0px' : cs.letterSpacing;
-        x.textBaseline = 'alphabetic';
-        const text = el.textContent, mt = x.measureText(text);
-        const asc = mt.fontBoundingBoxAscent, desc = mt.fontBoundingBoxDescent;
-        const base = r.top + (r.height - asc - desc) / 2 + asc - oy;
-        const bevel = Math.max(0.8, size * 0.062);
-        stamp(x, { x: r.left - ox, y: r.top - oy, w: r.width, h: r.height }, bevel,
-          dx => x.fillText(text, r.left - ox + dx, base));
-      }
-      function stampLine(x, left, top, w, h) {
-        stamp(x, { x: left, y: top, w: w, h: h }, 1.1, dx => x.fillRect(left + dx, top, w, h), true);
-      }
-
-      function build() {
-        dirty = false;
-        const W = innerWidth, H = innerHeight;
-        dpr = Math.min(devicePixelRatio || 1, 2);
-        canvas.width = Math.round(W * dpr);
-        canvas.height = Math.round(H * dpr);
-        gl.viewport(0, 0, canvas.width, canvas.height);
-
-        const x = sheet(W, H);
-        document.querySelectorAll('h1, .site-nav a, .site-footer span, .site-footer a, .theme-switch button')
-          .forEach(el => stampText(x, el, 0, 0));
-        stampLine(x, 0, document.querySelector('.site-nav').getBoundingClientRect().bottom - 2, W, 3);
-        stampLine(x, 0, document.querySelector('.site-footer').getBoundingClientRect().top - 1, W, 3);
-        rows.forEach(r => stampLine(x, 0, r.getBoundingClientRect().top - 1, W, 3));
-        const b = document.querySelector('.theme-switch [aria-pressed="true"]').getBoundingClientRect();
-        stampLine(x, b.left, b.bottom - 1, b.width, 2);
-        upload(1, x.canvas);
-
-        rows.forEach((r, i) => {
-          const track = r.firstElementChild, t = track.getBoundingClientRect(), top = r.getBoundingClientRect().top;
-          const y = sheet(+track.dataset.period, r.offsetHeight);
-          Array.from(track.children).slice(0, 6).forEach(a => stampText(y, a, t.left, top));
-          upload(2 + i, y.canvas);
+      function program(frag, names) {
+        const p = gl.createProgram();
+        [[gl.VERTEX_SHADER, VERT], [gl.FRAGMENT_SHADER, frag]].forEach(([type, src]) => {
+          const s = gl.createShader(type);
+          gl.shaderSource(s, src);
+          gl.compileShader(s);
+          gl.attachShader(p, s);
         });
+        gl.linkProgram(p);
+        if (!gl.getProgramParameter(p, gl.LINK_STATUS)) return null;
+        const u = {};
+        names.forEach(n => { u[n] = gl.getUniformLocation(p, n); });
+        return { p, u };
+      }
+      const blur = program(BLUR, ['uSrc', 'uStep', 'uOut']);
+      const main = program(GLASS, ['uVideo', 'uBlur', 'uTitle', 'uSize', 'uCover', 'uDpr', 'uEdge', 'uTitleBox', 'uBox', 'uMat']);
+      if (!blur || !main) return off;
+
+      function texture() {
+        const t = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, t);
+        [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR],
+         [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]
+          .forEach(([k, v]) => gl.texParameteri(gl.TEXTURE_2D, k, v));
+        return t;
+      }
+      const BW = 256, BH = 144;
+      const videoTex = texture(), titleTex = texture();
+      const passes = [0, 1].map(() => {
+        const tex = texture(), fb = gl.createFramebuffer();
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, BW, BH, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+        return { tex, fb };
+      });
+
+      // Distance from every pixel to the nearest edge of the title
+      function edt(f, w, h) {
+        const n = Math.max(w, h), v = new Uint32Array(n), z = new Float64Array(n + 1), g = new Float64Array(n);
+        const line = (o, s, len) => {
+          for (let q = 0; q < len; q++) g[q] = f[o + q * s];
+          let k = 0;
+          v[0] = 0; z[0] = -1e20; z[1] = 1e20;
+          for (let q = 1; q < len; q++) {
+            let x;
+            do {
+              const r = v[k];
+              x = (g[q] - g[r] + q * q - r * r) / (q - r) / 2;
+            } while (x <= z[k] && --k > -1);
+            k++;
+            v[k] = q; z[k] = x; z[k + 1] = 1e20;
+          }
+          for (let q = 0, j = 0; q < len; q++) {
+            while (z[j + 1] < q) j++;
+            f[o + q * s] = g[v[j]] + (q - v[j]) * (q - v[j]);
+          }
+        };
+        for (let x = 0; x < w; x++) line(x, w, h);
+        for (let y = 0; y < h; y++) line(y * w, 1, w);
       }
 
-      function frame() {
+      const h1 = document.querySelector('h1');
+      let titleBox = [0, 0, 1, 1], edge = 8;
+      function buildTitle() {
+        const S = 2, PAD = 44, cs = getComputedStyle(h1);
+        const range = document.createRange();
+        range.selectNodeContents(h1);
+        const r = range.getBoundingClientRect();
+        const w = Math.ceil((r.width + PAD * 2) * S), h = Math.ceil((r.height + PAD * 2) * S);
+        const c = document.createElement('canvas');
+        c.width = w; c.height = h;
+        const x = c.getContext('2d', { willReadFrequently: true });
+        x.scale(S, S);
+        x.font = cs.fontWeight + ' ' + cs.fontSize + ' ' + cs.fontFamily;
+        if ('letterSpacing' in x) x.letterSpacing = cs.letterSpacing;
+        const m = x.measureText(h1.textContent);
+        const asc = m.fontBoundingBoxAscent, desc = m.fontBoundingBoxDescent;
+        x.fillText(h1.textContent, PAD, PAD + (r.height - asc - desc) / 2 + asc);
+        const px = x.getImageData(0, 0, w, h).data, N = w * h;
+        const outer = new Float64Array(N), inner = new Float64Array(N);
+        for (let i = 0; i < N; i++) {
+          const a = px[i * 4 + 3] / 255, d = 0.5 - a;
+          outer[i] = a === 1 ? 0 : a === 0 ? 1e20 : Math.max(0, d) ** 2;
+          inner[i] = a === 1 ? 1e20 : a === 0 ? 0 : Math.max(0, -d) ** 2;
+        }
+        edt(outer, w, h);
+        edt(inner, w, h);
+        let f = new Float32Array(N);
+        for (let i = 0; i < N; i++) f[i] = (Math.sqrt(outer[i]) - Math.sqrt(inner[i])) / S;
+        edge = parseFloat(cs.fontSize) * 0.072;
+        // A light smooth rounds the corners slightly, like poured glass
+        const smooth = (src, s, rad) => {
+          const out = src.slice(), len = s === 1 ? w : h, lines = s === 1 ? h : w, step = s === 1 ? w : 1;
+          for (let l = 0; l < lines; l++) {
+            let sum = 0;
+            const at = q => src[l * step + Math.min(len - 1, Math.max(0, q)) * s];
+            for (let q = -rad; q <= rad; q++) sum += at(q);
+            for (let q = 0; q < len; q++) {
+              out[l * step + q * s] = sum / (rad * 2 + 1);
+              sum += at(q + rad + 1) - at(q - rad);
+            }
+          }
+          return out;
+        };
+        const melt = Math.max(2, Math.round(edge * 0.4 * S));
+        for (let k = 0; k < 2; k++) f = smooth(smooth(f, 1, 1), w, 1);
+        let g = f;
+        for (let k = 0; k < 3; k++) g = smooth(smooth(g, 1, melt), w, melt);
+        const both = new Float32Array(N * 2);
+        for (let i = 0; i < N; i++) { both[i * 2] = f[i]; both[i * 2 + 1] = g[i]; }
+        gl.activeTexture(gl.TEXTURE2);
+        gl.bindTexture(gl.TEXTURE_2D, titleTex);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG16F, w, h, 0, gl.RG, gl.FLOAT, both);
+        titleBox = [r.left - PAD, r.top - PAD, w / S, h / S];
+      }
+
+      const $ = s => document.querySelector(s);
+      const nav = $('.site-nav'), foot = $('.site-footer');
+      const rows = Array.from(document.querySelectorAll('.marquee-row'));
+      const boxes = new Float32Array(24), mats = new Float32Array(24);
+      let on = false, raf = 0, dirty = true, dpr = 1, hovered = null, drop = null, last = 0;
+
+      function put(i, l, t, w, h, radius, edge, tone, alpha) {
+        boxes.set([l + w / 2, t + h / 2, w / 2, h / 2], i * 4);
+        mats.set([Math.min(radius, w / 2, h / 2), edge, tone, alpha], i * 4);
+      }
+
+      // A small lens that glides to whichever link is under the pointer
+      function lens(dt) {
+        const r = hovered && hovered.isConnected ? hovered.getBoundingClientRect() : null;
+        if (r) {
+          const inRow = !!hovered.closest('.marquee-row'), range = document.createRange();
+          range.selectNodeContents(hovered);
+          const b = range.getBoundingClientRect(), x = inRow ? 16 : 13, y = inRow ? 5 : 6;
+          const to = [b.left - x, b.top - y, b.width + x * 2, b.height + y * 2];
+          if (!drop || drop.a < 0.02) drop = { v: to, a: drop ? drop.a : 0 };
+          const k = 1 - Math.exp(-dt / 70);
+          drop.v = drop.v.map((n, i) => n + (to[i] - n) * k);
+        }
+        if (!drop) return;
+        drop.a += ((r ? 1 : 0) - drop.a) * (1 - Math.exp(-dt / 90));
+        put(5, ...drop.v, 99, 9, 0.16, drop.a);
+      }
+
+      function frame(now) {
         raf = on ? requestAnimationFrame(frame) : 0;
         if (!on || video.readyState < 2 || !video.videoWidth) return;
-        if (dirty) build();
-        try { upload(0, video); } catch (e) { return; }
-        const W = canvas.width, H = canvas.height;
-        const k = Math.max(W / video.videoWidth, H / video.videoHeight);
-        gl.uniform2f(U.uSize, W, H);
-        gl.uniform2f(U.uCover, W / (video.videoWidth * k), H / (video.videoHeight * k));
-        gl.uniform1f(U.uDpr, dpr);
-        rows.forEach((r, i) => {
-          const b = r.getBoundingClientRect(), t = r.firstElementChild;
-          gl.uniform4f(i ? U.uB : U.uA, b.top * dpr, b.height * dpr,
-            t.getBoundingClientRect().left * dpr, t.dataset.period * dpr);
+        const W = innerWidth, H = innerHeight;
+        if (dirty) {
+          dirty = false;
+          dpr = Math.min(devicePixelRatio || 1, 2);
+          canvas.width = Math.round(W * dpr);
+          canvas.height = Math.round(H * dpr);
+          buildTitle();
+        }
+
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, videoTex);
+        try { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video); } catch (e) { return; }
+
+        gl.useProgram(blur.p);
+        gl.uniform1i(blur.u.uSrc, 0);
+        gl.uniform2f(blur.u.uOut, BW, BH);
+        gl.viewport(0, 0, BW, BH);
+        [[videoTex, 1.2 / BW, 0], [passes[0].tex, 0, 1.2 / BH]].forEach(([src, sx, sy], i) => {
+          gl.bindTexture(gl.TEXTURE_2D, src);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, passes[i].fb);
+          gl.uniform2f(blur.u.uStep, sx, sy);
+          gl.drawArrays(gl.TRIANGLES, 0, 3);
         });
-        const h = hovered && hovered.isConnected ? hovered.getBoundingClientRect() : null;
-        if (h) gl.uniform4f(U.uHover, h.left * dpr, h.top * dpr, h.right * dpr, h.bottom * dpr);
-        else gl.uniform4f(U.uHover, 0, 0, 0, 0);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.viewport(0, 0, canvas.width, canvas.height);
+
+        [nav, foot].forEach((el, i) => {
+          const b = el.getBoundingClientRect();
+          put(i, b.left, b.top, b.width, b.height, 30, 16, 0.40, 1);
+        });
+        rows.forEach((el, i) => {
+          const b = el.getBoundingClientRect();
+          put(2 + i, b.left - 60, b.top, b.width + 120, b.height, 24, 17, 0.20, 1);
+        });
+        const s = $('.theme-switch [aria-pressed="true"]').getBoundingClientRect();
+        put(4, s.left, s.top, s.width, s.height, 99, 8, 0.17, 1);
+        lens(Math.min(now - last, 100));
+        last = now;
+
+        const k = Math.max(W / video.videoWidth, H / video.videoHeight), u = main.u;
+        gl.useProgram(main.p);
+        [videoTex, passes[1].tex, titleTex].forEach((t, i) => {
+          gl.activeTexture(gl.TEXTURE0 + i);
+          gl.bindTexture(gl.TEXTURE_2D, t);
+        });
+        gl.uniform1i(u.uVideo, 0);
+        gl.uniform1i(u.uBlur, 1);
+        gl.uniform1i(u.uTitle, 2);
+        gl.uniform2f(u.uSize, W, H);
+        gl.uniform2f(u.uCover, W / (video.videoWidth * k), H / (video.videoHeight * k));
+        gl.uniform1f(u.uDpr, dpr);
+        gl.uniform1f(u.uEdge, edge);
+        gl.uniform4f(u.uTitleBox, ...titleBox);
+        gl.uniform4fv(u.uBox, boxes);
+        gl.uniform4fv(u.uMat, mats);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
         root.classList.add('glass-on');
       }
 
-      document.addEventListener('pointerover', e => { hovered = e.target.closest('a, button'); });
+      if (matchMedia('(hover: hover)').matches) {
+        document.addEventListener('pointerover', e => { hovered = e.target.closest('.site-nav a, .site-footer a, .marquee-track a, .theme-switch button'); });
+        root.addEventListener('pointerleave', () => { hovered = null; });
+      }
       canvas.addEventListener('webglcontextlost', () => { on = false; root.classList.remove('glass-on'); });
 
       return {
@@ -463,7 +629,6 @@
           a.tabIndex = -1;
         });
         t.style.animationDuration = 22 * n + 's';
-        t.dataset.period = half;
       });
       glass.redraw();
     }
