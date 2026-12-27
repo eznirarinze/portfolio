@@ -40,13 +40,15 @@
       --ink: #9ed6e6;
     }
 
-    /* ---------- 3. CCTV: greens sampled from the CCTV footage ---------- */
+    /* ---------- 3. CCTV: green-tinted black, with text greens sampled from the CCTV footage ---------- */
     html[data-theme="cctv"] {
-      --bg: #203025;
-      --border: #42705e;
+      --bg: #060b08;
+      --border: #1d3227;
       --ink-soft: #76c5a0;
       --ink: #abdab2;
     }
+    html[data-theme="cctv"] .split-video { background: var(--bg); }
+    html[data-theme="cctv"] .marquee-row { border-top-color: #35574a; }
     /* Slow endless spin around the TVs; as wide as the screen's diagonal so corners never show */
     html[data-theme="cctv"] .split-video video {
       position: absolute;
@@ -77,7 +79,6 @@
       inset: 0;
       height: 100%;
       z-index: 0;
-      background: #000;
     }
     html:is([data-theme="aqua"], [data-theme="cctv"]) .split-content {
       grid-column: 1 / -1;
@@ -93,7 +94,6 @@
     }
     html:is([data-theme="aqua"], [data-theme="cctv"]) .marquee-row {
       background: transparent;
-      border-top-color: var(--ink-soft);
     }
 
     /* Liquid glass: the canvas draws the glass between the video and the text */
@@ -393,256 +393,4 @@
 
       function program(frag, names) {
         const p = gl.createProgram();
-        [[gl.VERTEX_SHADER, VERT], [gl.FRAGMENT_SHADER, frag]].forEach(([type, src]) => {
-          const s = gl.createShader(type);
-          gl.shaderSource(s, src);
-          gl.compileShader(s);
-          gl.attachShader(p, s);
-        });
-        gl.linkProgram(p);
-        if (!gl.getProgramParameter(p, gl.LINK_STATUS)) return null;
-        const u = {};
-        names.forEach(n => { u[n] = gl.getUniformLocation(p, n); });
-        return { p, u };
-      }
-      const blur = program(BLUR, ['uSrc', 'uStep', 'uOut']);
-      const main = program(GLASS, ['uVideo', 'uBlur', 'uTitle', 'uSize', 'uCover', 'uDpr', 'uEdge', 'uTitleBox', 'uBox', 'uMat']);
-      if (!blur || !main) return off;
-
-      function texture() {
-        const t = gl.createTexture();
-        gl.bindTexture(gl.TEXTURE_2D, t);
-        [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR],
-         [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]
-          .forEach(([k, v]) => gl.texParameteri(gl.TEXTURE_2D, k, v));
-        return t;
-      }
-      const BW = 256, BH = 144;
-      const videoTex = texture(), titleTex = texture();
-      const passes = [0, 1].map(() => {
-        const tex = texture(), fb = gl.createFramebuffer();
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, BW, BH, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-        gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
-        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
-        return { tex, fb };
-      });
-
-      // Distance from every pixel to the nearest edge of the title
-      function edt(f, w, h) {
-        const n = Math.max(w, h), v = new Uint32Array(n), z = new Float64Array(n + 1), g = new Float64Array(n);
-        const line = (o, s, len) => {
-          for (let q = 0; q < len; q++) g[q] = f[o + q * s];
-          let k = 0;
-          v[0] = 0; z[0] = -1e20; z[1] = 1e20;
-          for (let q = 1; q < len; q++) {
-            let x;
-            do {
-              const r = v[k];
-              x = (g[q] - g[r] + q * q - r * r) / (q - r) / 2;
-            } while (x <= z[k] && --k > -1);
-            k++;
-            v[k] = q; z[k] = x; z[k + 1] = 1e20;
-          }
-          for (let q = 0, j = 0; q < len; q++) {
-            while (z[j + 1] < q) j++;
-            f[o + q * s] = g[v[j]] + (q - v[j]) * (q - v[j]);
-          }
-        };
-        for (let x = 0; x < w; x++) line(x, w, h);
-        for (let y = 0; y < h; y++) line(y * w, 1, w);
-      }
-
-      const h1 = document.querySelector('h1');
-      let titleBox = [0, 0, 1, 1], edge = 8;
-      function buildTitle() {
-        const S = 2, PAD = 44, cs = getComputedStyle(h1);
-        const range = document.createRange();
-        range.selectNodeContents(h1);
-        const r = range.getBoundingClientRect();
-        const w = Math.ceil((r.width + PAD * 2) * S), h = Math.ceil((r.height + PAD * 2) * S);
-        const c = document.createElement('canvas');
-        c.width = w; c.height = h;
-        const x = c.getContext('2d', { willReadFrequently: true });
-        x.scale(S, S);
-        x.font = cs.fontWeight + ' ' + cs.fontSize + ' ' + cs.fontFamily;
-        if ('letterSpacing' in x) x.letterSpacing = cs.letterSpacing;
-        const m = x.measureText(h1.textContent);
-        const asc = m.fontBoundingBoxAscent, desc = m.fontBoundingBoxDescent;
-        x.fillText(h1.textContent, PAD, PAD + (r.height - asc - desc) / 2 + asc);
-        const px = x.getImageData(0, 0, w, h).data, N = w * h;
-        const outer = new Float64Array(N), inner = new Float64Array(N);
-        for (let i = 0; i < N; i++) {
-          const a = px[i * 4 + 3] / 255, d = 0.5 - a;
-          outer[i] = a === 1 ? 0 : a === 0 ? 1e20 : Math.max(0, d) ** 2;
-          inner[i] = a === 1 ? 1e20 : a === 0 ? 0 : Math.max(0, -d) ** 2;
-        }
-        edt(outer, w, h);
-        edt(inner, w, h);
-        let f = new Float32Array(N);
-        for (let i = 0; i < N; i++) f[i] = (Math.sqrt(outer[i]) - Math.sqrt(inner[i])) / S;
-        edge = parseFloat(cs.fontSize) * 0.072;
-        // A light smooth rounds the corners slightly, like poured glass
-        const smooth = (src, s, rad) => {
-          const out = src.slice(), len = s === 1 ? w : h, lines = s === 1 ? h : w, step = s === 1 ? w : 1;
-          for (let l = 0; l < lines; l++) {
-            let sum = 0;
-            const at = q => src[l * step + Math.min(len - 1, Math.max(0, q)) * s];
-            for (let q = -rad; q <= rad; q++) sum += at(q);
-            for (let q = 0; q < len; q++) {
-              out[l * step + q * s] = sum / (rad * 2 + 1);
-              sum += at(q + rad + 1) - at(q - rad);
-            }
-          }
-          return out;
-        };
-        const melt = Math.max(2, Math.round(edge * 0.4 * S));
-        for (let k = 0; k < 2; k++) f = smooth(smooth(f, 1, 1), w, 1);
-        let g = f;
-        for (let k = 0; k < 3; k++) g = smooth(smooth(g, 1, melt), w, melt);
-        const both = new Float32Array(N * 2);
-        for (let i = 0; i < N; i++) { both[i * 2] = f[i]; both[i * 2 + 1] = g[i]; }
-        gl.activeTexture(gl.TEXTURE2);
-        gl.bindTexture(gl.TEXTURE_2D, titleTex);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG16F, w, h, 0, gl.RG, gl.FLOAT, both);
-        titleBox = [r.left - PAD, r.top - PAD, w / S, h / S];
-      }
-
-      const $ = s => document.querySelector(s);
-      const nav = $('.site-nav'), foot = $('.site-footer');
-      const rows = Array.from(document.querySelectorAll('.marquee-row'));
-      const boxes = new Float32Array(24), mats = new Float32Array(24);
-      let on = false, raf = 0, dirty = true, dpr = 1, hovered = null, drop = null, last = 0;
-
-      function put(i, l, t, w, h, radius, edge, tone, alpha) {
-        boxes.set([l + w / 2, t + h / 2, w / 2, h / 2], i * 4);
-        mats.set([Math.min(radius, w / 2, h / 2), edge, tone, alpha], i * 4);
-      }
-
-      // A small lens that glides to whichever link is under the pointer
-      function lens(dt) {
-        const r = hovered && hovered.isConnected ? hovered.getBoundingClientRect() : null;
-        if (r) {
-          const inRow = !!hovered.closest('.marquee-row'), range = document.createRange();
-          range.selectNodeContents(hovered);
-          const b = range.getBoundingClientRect(), x = inRow ? 16 : 13, y = inRow ? 5 : 6;
-          const to = [b.left - x, b.top - y, b.width + x * 2, b.height + y * 2];
-          if (!drop || drop.a < 0.02) drop = { v: to, a: drop ? drop.a : 0 };
-          const k = 1 - Math.exp(-dt / 70);
-          drop.v = drop.v.map((n, i) => n + (to[i] - n) * k);
-        }
-        if (!drop) return;
-        drop.a += ((r ? 1 : 0) - drop.a) * (1 - Math.exp(-dt / 90));
-        put(5, ...drop.v, 99, 9, 0.16, drop.a);
-      }
-
-      function frame(now) {
-        raf = on ? requestAnimationFrame(frame) : 0;
-        if (!on || video.readyState < 2 || !video.videoWidth) return;
-        const W = innerWidth, H = innerHeight;
-        if (dirty) {
-          dirty = false;
-          dpr = Math.min(devicePixelRatio || 1, 2);
-          canvas.width = Math.round(W * dpr);
-          canvas.height = Math.round(H * dpr);
-          buildTitle();
-        }
-
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, videoTex);
-        try { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video); } catch (e) { return; }
-
-        gl.useProgram(blur.p);
-        gl.uniform1i(blur.u.uSrc, 0);
-        gl.uniform2f(blur.u.uOut, BW, BH);
-        gl.viewport(0, 0, BW, BH);
-        [[videoTex, 1.2 / BW, 0], [passes[0].tex, 0, 1.2 / BH]].forEach(([src, sx, sy], i) => {
-          gl.bindTexture(gl.TEXTURE_2D, src);
-          gl.bindFramebuffer(gl.FRAMEBUFFER, passes[i].fb);
-          gl.uniform2f(blur.u.uStep, sx, sy);
-          gl.drawArrays(gl.TRIANGLES, 0, 3);
-        });
-        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-        gl.viewport(0, 0, canvas.width, canvas.height);
-
-        [nav, foot].forEach((el, i) => {
-          const b = el.getBoundingClientRect();
-          put(i, b.left, b.top, b.width, b.height, 30, 16, 0.40, 1);
-        });
-        rows.forEach((el, i) => {
-          const b = el.getBoundingClientRect();
-          put(2 + i, b.left - 60, b.top, b.width + 120, b.height, 24, 17, 0.20, 1);
-        });
-        const s = $('.theme-switch [aria-pressed="true"]').getBoundingClientRect();
-        put(4, s.left, s.top, s.width, s.height, 99, 8, 0.17, 1);
-        lens(Math.min(now - last, 100));
-        last = now;
-
-        const k = Math.max(W / video.videoWidth, H / video.videoHeight), u = main.u;
-        gl.useProgram(main.p);
-        [videoTex, passes[1].tex, titleTex].forEach((t, i) => {
-          gl.activeTexture(gl.TEXTURE0 + i);
-          gl.bindTexture(gl.TEXTURE_2D, t);
-        });
-        gl.uniform1i(u.uVideo, 0);
-        gl.uniform1i(u.uBlur, 1);
-        gl.uniform1i(u.uTitle, 2);
-        gl.uniform2f(u.uSize, W, H);
-        gl.uniform2f(u.uCover, W / (video.videoWidth * k), H / (video.videoHeight * k));
-        gl.uniform1f(u.uDpr, dpr);
-        gl.uniform1f(u.uEdge, edge);
-        gl.uniform4f(u.uTitleBox, ...titleBox);
-        gl.uniform4fv(u.uBox, boxes);
-        gl.uniform4fv(u.uMat, mats);
-        gl.drawArrays(gl.TRIANGLES, 0, 3);
-        root.classList.add('glass-on');
-      }
-
-      if (matchMedia('(hover: hover)').matches) {
-        document.addEventListener('pointerover', e => { hovered = e.target.closest('.site-nav a, .site-footer a, .marquee-track a, .theme-switch button'); });
-        root.addEventListener('pointerleave', () => { hovered = null; });
-      }
-      canvas.addEventListener('webglcontextlost', () => { on = false; root.classList.remove('glass-on'); });
-
-      return {
-        redraw() { dirty = true; },
-        toggle(v) {
-          on = v;
-          dirty = true;
-          root.classList.remove('glass-on');
-          if (on && !raf) raf = requestAnimationFrame(frame);
-        }
-      };
-    })();
-
-    // Repeat the sliding titles until they span the row, keeping the original speed
-    document.querySelectorAll('.marquee-track').forEach(t => {
-      t.dataset.base = t.innerHTML;
-    });
-    function fitMarquees() {
-      document.querySelectorAll('.marquee-track').forEach(t => {
-        t.innerHTML = t.dataset.base;
-        const half = t.scrollWidth / 2;
-        const n = Math.max(1, Math.ceil(t.parentElement.clientWidth / half));
-        for (let i = 1; i < n; i++) t.insertAdjacentHTML('beforeend', t.dataset.base);
-        Array.from(t.children).slice(6).forEach(a => {
-          a.setAttribute('aria-hidden', 'true');
-          a.tabIndex = -1;
-        });
-        t.style.animationDuration = 22 * n + 's';
-      });
-      glass.redraw();
-    }
-
-    buttons.forEach(b => b.addEventListener('click', () => {
-      const name = b.dataset.set;
-      try { localStorage.setItem('landing', name); } catch (e) {}
-      history.replaceState(null, '', name === 'original' ? location.pathname : '#' + name);
-      setTheme(name);
-    }));
-    window.addEventListener('resize', fitMarquees);
-    if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitMarquees);
-    setTheme(root.dataset.theme);
-  </script>
-
-</body>
-</html>
+        [[gl.VERTEX_SHADER, VERT], [gl.FRAGMENT_SHADER,
