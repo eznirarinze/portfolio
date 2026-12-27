@@ -35,34 +35,57 @@
     /* ---------- 2. Aqua: colors sampled from the relics video ---------- */
     html[data-theme="aqua"] {
       --bg: #212d2e;
-      --panel: #2d3c3b;
       --border: #3c6c81;
-      --line: #2f656f;
       --ink-soft: #6fbee0;
       --ink: #9ed6e6;
     }
-    html[data-theme="aqua"] .split-hero { background: var(--panel); }
-    html[data-theme="aqua"] .split-video { background: var(--bg); }
-    html[data-theme="aqua"] .marquee-row { border-top-color: var(--line); }
 
-    /* ---------- 3. CCTV: full-page video, colors sampled from the CCTV footage ---------- */
+    /* Liquid glass: the canvas draws the glass, the real text stays underneath for clicks */
+    .glass {
+      display: none;
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 101;
+      pointer-events: none;
+    }
+    html[data-theme="aqua"] .glass { display: block; }
+    html[data-theme="aqua"] .site-nav,
+    html[data-theme="aqua"] .site-footer {
+      background: rgba(33, 45, 46, 0.5);
+      -webkit-backdrop-filter: blur(18px) saturate(1.5);
+      backdrop-filter: blur(18px) saturate(1.5);
+    }
+    html[data-theme="aqua"].glass-on .site-nav,
+    html[data-theme="aqua"].glass-on .site-footer,
+    html[data-theme="aqua"].glass-on .marquee-row { border-color: transparent; }
+    html[data-theme="aqua"].glass-on .theme-switch button { border-bottom-color: transparent; }
+    html[data-theme="aqua"].glass-on :is(h1, a, button, .site-footer span) {
+      color: transparent;
+      transition: none;
+    }
+    html[data-theme="aqua"].glass-on h1 { text-shadow: 0 2px 5px rgba(33, 45, 46, 0.45), 0 8px 30px rgba(33, 45, 46, 0.5); }
+    html[data-theme="aqua"].glass-on .marquee-track a { text-shadow: 0 1px 2px rgba(33, 45, 46, 0.7), 0 2px 10px rgba(33, 45, 46, 0.55); }
+
+    /* ---------- 3. CCTV: colors sampled from the CCTV footage ---------- */
     html[data-theme="cctv"] {
       --bg: #35262c;
-      --panel: #44313a;
       --border: #84594c;
-      --line: #7b4f4d;
       --ink-soft: #e99e89;
       --ink: #f9bab5;
     }
-    html[data-theme="cctv"] .split-video {
+    html[data-theme="cctv"] .split-video video { object-position: 50% 38%; }
+
+    /* ---------- Full-page video layout (Aqua + CCTV) ---------- */
+    html:is([data-theme="aqua"], [data-theme="cctv"]) .split-video {
       position: fixed;
       inset: 0;
       height: 100%;
       z-index: 0;
       background: #000;
     }
-    html[data-theme="cctv"] .split-video video { object-position: 50% 38%; }
-    html[data-theme="cctv"] .split-content {
+    html:is([data-theme="aqua"], [data-theme="cctv"]) .split-content {
       grid-column: 1 / -1;
       position: relative;
       z-index: 1;
@@ -70,11 +93,11 @@
       padding-right: 0;
       background: transparent;
     }
-    html[data-theme="cctv"] .split-content h1 {
+    html:is([data-theme="aqua"], [data-theme="cctv"]) .split-content h1 {
       width: 50%;
       margin-left: 50%;
     }
-    html[data-theme="cctv"] .marquee-row {
+    html:is([data-theme="aqua"], [data-theme="cctv"]) .marquee-row {
       background: transparent;
       border-top-color: var(--ink-soft);
     }
@@ -91,7 +114,10 @@
       .split-hero { padding-bottom: 5rem; }
       .split-content { min-height: calc(50vh - 4rem); }
       html[data-theme="cctv"] .split-content { margin-top: 50vh; }
-      html[data-theme="cctv"] .split-content h1 { width: 100%; margin-left: 0; }
+      html:is([data-theme="aqua"], [data-theme="cctv"]) .split-content h1 { width: 100%; margin-left: 0; }
+      html[data-theme="aqua"] body.home { overflow: hidden; height: 100svh; }
+      html[data-theme="aqua"] .split-hero { height: 100svh; }
+      html[data-theme="aqua"] .split-content { align-self: end; }
     }
   </style>
   <script>
@@ -158,6 +184,8 @@
     </div>
   </div>
 
+  <canvas class="glass" aria-hidden="true"></canvas>
+
   <footer class="site-footer">
     <span>&copy; 2026 ARINZE</span>
     <div class="theme-switch" role="group" aria-label="Landing page">
@@ -198,7 +226,227 @@
       queue = VIDEOS[name].slice();
       playNext();
       fitMarquees();
+      glass.toggle(name === 'aqua');
     }
+
+    // ---------- Liquid glass (Aqua) ----------
+    // Text and lines become a height map; a shader bends the live video through it
+    const glass = (() => {
+      const canvas = document.querySelector('.glass');
+      const off = { toggle() {}, redraw() {} };
+      const gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false });
+      if (!gl) return off;
+
+      const VERT = `#version 300 es
+        void main() {
+          vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+          gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+        }`;
+      const FRAG = `#version 300 es
+        precision highp float;
+        uniform sampler2D uVideo, uStill, uRowA, uRowB;
+        uniform vec2 uSize, uCover;   // canvas px, video cover scale
+        uniform vec4 uA, uB;          // sliding rows: top, height, left, period (px)
+        uniform vec4 uHover;          // x0, y0, x1, y1 (px)
+        uniform float uDpr;
+        out vec4 frag;
+
+        // r = shape, g = height, b = bevel size
+        vec3 row(sampler2D t, vec4 r, vec2 p) {
+          float y = (p.y - r.x) / r.y;
+          if (y < 0.0 || y > 1.0) return vec3(0.0);
+          return textureLod(t, vec2((p.x - r.z) / r.w, y), 0.0).rgb;
+        }
+        vec3 mask(vec2 p) {
+          return max(textureLod(uStill, p / uSize, 0.0).rgb, max(row(uRowA, uA, p), row(uRowB, uB, p)));
+        }
+        vec3 vid(vec2 p) {
+          vec2 uv = (p / uSize - 0.5) * uCover + 0.5;
+          return texture(uVideo, clamp(uv, 0.002, 0.998)).rgb;
+        }
+        vec3 soft(vec2 p, float r) {
+          return (vid(p) * 2.0 + vid(p + vec2(r, 0.0)) + vid(p - vec2(r, 0.0))
+                + vid(p + vec2(0.0, r)) + vid(p - vec2(0.0, r))) / 6.0;
+        }
+
+        void main() {
+          vec2 p = vec2(gl_FragCoord.x, uSize.y - gl_FragCoord.y);
+          vec3 m = mask(p);
+          if (m.r < 0.01) { frag = vec4(0.0); return; }
+
+          float s = max(m.b * 16.0, 0.5) * uDpr;
+          float e = max(1.0, s * 0.4);
+          vec2 g = vec2(mask(p + vec2(e, 0.0)).g - mask(p - vec2(e, 0.0)).g,
+                        mask(p + vec2(0.0, e)).g - mask(p - vec2(0.0, e)).g) / (2.0 * e) * s;
+          float slope = clamp(length(g) * 2.6, 0.0, 1.0);
+          vec2 n = -g / max(length(g), 1e-4);
+
+          // Refraction, with red and blue bent by slightly different amounts
+          vec2 bend = g * s * 13.0;
+          float r = s * 0.7;
+          vec3 c = vec3(soft(p + bend * 0.82, r).r, soft(p + bend, r).g, soft(p + bend * 1.18, r).b);
+
+          // Aqua tint; smaller type gets more of it so it stays readable
+          float px = s / uDpr;
+          float tint = mix(0.88, 0.20, smoothstep(1.0, 6.0, px));
+          vec3 ink = vec3(0.88, 0.98, 1.0);
+          c = mix(c * 1.08 + 0.05, ink, tint);
+
+          // Light from the top left, a bounce from the bottom right, darker sides
+          float lit = dot(n, normalize(vec2(-0.55, -0.83)));
+          float big = smoothstep(1.6, 5.0, px);
+          c -= slope * (1.0 - abs(lit)) * 0.22 * big;
+          c += pow(max(lit, 0.0), 1.6) * slope * 0.75;
+          c += pow(max(-lit, 0.0), 2.2) * slope * 0.42 * big;
+          c -= max(-lit, 0.0) * slope * 0.25 * (1.0 - big);
+
+          if (p.x > uHover.x && p.x < uHover.z && p.y > uHover.y && p.y < uHover.w) c = mix(c, vec3(1.0), 0.45);
+          frag = vec4(clamp(c, 0.0, 1.0) * m.r, m.r);
+        }`;
+
+      const prog = gl.createProgram();
+      [[gl.VERTEX_SHADER, VERT], [gl.FRAGMENT_SHADER, FRAG]].forEach(([type, src]) => {
+        const sh = gl.createShader(type);
+        gl.shaderSource(sh, src);
+        gl.compileShader(sh);
+        gl.attachShader(prog, sh);
+      });
+      gl.linkProgram(prog);
+      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return off;
+      gl.useProgram(prog);
+      const u = n => gl.getUniformLocation(prog, n);
+      const U = {};
+      ['uSize', 'uCover', 'uA', 'uB', 'uHover', 'uDpr'].forEach(n => { U[n] = u(n); });
+
+      const tex = ['uVideo', 'uStill', 'uRowA', 'uRowB'].map((name, i) => {
+        const t = gl.createTexture();
+        gl.activeTexture(gl.TEXTURE0 + i);
+        gl.bindTexture(gl.TEXTURE_2D, t);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, i > 1 ? gl.REPEAT : gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.uniform1i(u(name), i);
+        return t;
+      });
+      function upload(i, src) {
+        gl.activeTexture(gl.TEXTURE0 + i);
+        gl.bindTexture(gl.TEXTURE_2D, tex[i]);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
+      }
+
+      let dpr = 1, on = false, raf = 0, dirty = true, hovered = null;
+      const rows = Array.from(document.querySelectorAll('.marquee-row'));
+
+      function sheet(w, h) {
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(w * dpr));
+        c.height = Math.max(1, Math.round(h * dpr));
+        const x = c.getContext('2d');
+        x.fillStyle = '#000';
+        x.fillRect(0, 0, c.width, c.height);
+        x.globalCompositeOperation = 'lighter';
+        return x;
+      }
+      // Draw a shape three times: bevel size (blue), sharp (red), blurred height (green)
+      function stamp(x, box, bevel, draw, replace) {
+        const pad = bevel * 2;
+        x.setTransform(dpr, 0, 0, dpr, 0, 0);
+        x.globalCompositeOperation = replace ? 'source-over' : 'lighten';
+        x.fillStyle = 'rgb(0,0,' + Math.round(bevel * 255 / 16) + ')';
+        x.fillRect(box.x - pad, box.y - pad, box.w + pad * 2, box.h + pad * 2);
+        x.globalCompositeOperation = 'lighter';
+        x.fillStyle = '#f00';
+        draw(0);
+        const far = 10000;
+        x.shadowColor = '#0f0';
+        x.shadowBlur = bevel * 2 * dpr;
+        x.shadowOffsetX = far * dpr;
+        x.fillStyle = '#000';
+        draw(-far);
+        x.shadowColor = 'transparent';
+        x.shadowBlur = x.shadowOffsetX = 0;
+      }
+      function stampText(x, el, ox, oy) {
+        const cs = getComputedStyle(el), size = parseFloat(cs.fontSize);
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const r = range.getBoundingClientRect();
+        x.font = cs.fontWeight + ' ' + cs.fontSize + ' ' + cs.fontFamily;
+        if ('letterSpacing' in x) x.letterSpacing = cs.letterSpacing === 'normal' ? '0px' : cs.letterSpacing;
+        x.textBaseline = 'alphabetic';
+        const text = el.textContent, mt = x.measureText(text);
+        const asc = mt.fontBoundingBoxAscent, desc = mt.fontBoundingBoxDescent;
+        const base = r.top + (r.height - asc - desc) / 2 + asc - oy;
+        const bevel = Math.max(0.8, size * 0.062);
+        stamp(x, { x: r.left - ox, y: r.top - oy, w: r.width, h: r.height }, bevel,
+          dx => x.fillText(text, r.left - ox + dx, base));
+      }
+      function stampLine(x, left, top, w, h) {
+        stamp(x, { x: left, y: top, w: w, h: h }, 1.1, dx => x.fillRect(left + dx, top, w, h), true);
+      }
+
+      function build() {
+        dirty = false;
+        const W = innerWidth, H = innerHeight;
+        dpr = Math.min(devicePixelRatio || 1, 2);
+        canvas.width = Math.round(W * dpr);
+        canvas.height = Math.round(H * dpr);
+        gl.viewport(0, 0, canvas.width, canvas.height);
+
+        const x = sheet(W, H);
+        document.querySelectorAll('h1, .site-nav a, .site-footer span, .site-footer a, .theme-switch button')
+          .forEach(el => stampText(x, el, 0, 0));
+        stampLine(x, 0, document.querySelector('.site-nav').getBoundingClientRect().bottom - 2, W, 3);
+        stampLine(x, 0, document.querySelector('.site-footer').getBoundingClientRect().top - 1, W, 3);
+        rows.forEach(r => stampLine(x, 0, r.getBoundingClientRect().top - 1, W, 3));
+        const b = document.querySelector('.theme-switch [aria-pressed="true"]').getBoundingClientRect();
+        stampLine(x, b.left, b.bottom - 1, b.width, 2);
+        upload(1, x.canvas);
+
+        rows.forEach((r, i) => {
+          const track = r.firstElementChild, t = track.getBoundingClientRect(), top = r.getBoundingClientRect().top;
+          const y = sheet(+track.dataset.period, r.offsetHeight);
+          Array.from(track.children).slice(0, 6).forEach(a => stampText(y, a, t.left, top));
+          upload(2 + i, y.canvas);
+        });
+      }
+
+      function frame() {
+        raf = on ? requestAnimationFrame(frame) : 0;
+        if (!on || video.readyState < 2 || !video.videoWidth) return;
+        if (dirty) build();
+        try { upload(0, video); } catch (e) { return; }
+        const W = canvas.width, H = canvas.height;
+        const k = Math.max(W / video.videoWidth, H / video.videoHeight);
+        gl.uniform2f(U.uSize, W, H);
+        gl.uniform2f(U.uCover, W / (video.videoWidth * k), H / (video.videoHeight * k));
+        gl.uniform1f(U.uDpr, dpr);
+        rows.forEach((r, i) => {
+          const b = r.getBoundingClientRect(), t = r.firstElementChild;
+          gl.uniform4f(i ? U.uB : U.uA, b.top * dpr, b.height * dpr,
+            t.getBoundingClientRect().left * dpr, t.dataset.period * dpr);
+        });
+        const h = hovered && hovered.isConnected ? hovered.getBoundingClientRect() : null;
+        if (h) gl.uniform4f(U.uHover, h.left * dpr, h.top * dpr, h.right * dpr, h.bottom * dpr);
+        else gl.uniform4f(U.uHover, 0, 0, 0, 0);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        root.classList.add('glass-on');
+      }
+
+      document.addEventListener('pointerover', e => { hovered = e.target.closest('a, button'); });
+      canvas.addEventListener('webglcontextlost', () => { on = false; root.classList.remove('glass-on'); });
+
+      return {
+        redraw() { dirty = true; },
+        toggle(v) {
+          on = v;
+          dirty = true;
+          root.classList.remove('glass-on');
+          if (on && !raf) raf = requestAnimationFrame(frame);
+        }
+      };
+    })();
 
     // Repeat the sliding titles until they span the row, keeping the original speed
     document.querySelectorAll('.marquee-track').forEach(t => {
@@ -215,7 +463,9 @@
           a.tabIndex = -1;
         });
         t.style.animationDuration = 22 * n + 's';
+        t.dataset.period = half;
       });
+      glass.redraw();
     }
 
     buttons.forEach(b => b.addEventListener('click', () => {
