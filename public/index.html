@@ -6,6 +6,102 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="description" content="Arinze — pixels, sculpture, and photography.">
   <link rel="stylesheet" href="style.css">
+  <style>
+    /* ---------- Landing page selector (footer) ---------- */
+    .theme-switch {
+      position: absolute;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      gap: 1.5rem;
+    }
+    .theme-switch button {
+      font: inherit;
+      color: var(--ink-soft);
+      background: none;
+      border: none;
+      border-bottom: 1px solid transparent;
+      padding: 0.25rem 0;
+      cursor: pointer;
+      transition: color 0.2s ease;
+    }
+    .theme-switch button:hover { color: var(--ink); }
+    .theme-switch button[aria-pressed="true"] {
+      color: var(--ink);
+      border-bottom-color: currentColor;
+    }
+    .theme-switch button:focus-visible { outline: 1px solid var(--ink); outline-offset: 4px; }
+
+    /* ---------- 2. Aqua: colors sampled from the relics video ---------- */
+    html[data-theme="aqua"] {
+      --bg: #212d2e;
+      --panel: #2d3c3b;
+      --border: #3c6c81;
+      --line: #2f656f;
+      --ink-soft: #6fbee0;
+      --ink: #9ed6e6;
+    }
+    html[data-theme="aqua"] .split-hero { background: var(--panel); }
+    html[data-theme="aqua"] .split-video { background: var(--bg); }
+    html[data-theme="aqua"] .marquee-row { border-top-color: var(--line); }
+
+    /* ---------- 3. CCTV: full-page video, colors sampled from the CCTV footage ---------- */
+    html[data-theme="cctv"] {
+      --bg: #35262c;
+      --panel: #44313a;
+      --border: #84594c;
+      --line: #7b4f4d;
+      --ink-soft: #e99e89;
+      --ink: #f9bab5;
+    }
+    html[data-theme="cctv"] .split-video {
+      position: fixed;
+      inset: 0;
+      height: 100%;
+      z-index: 0;
+      background: #000;
+    }
+    html[data-theme="cctv"] .split-video video { object-position: 50% 38%; }
+    html[data-theme="cctv"] .split-content {
+      grid-column: 1 / -1;
+      position: relative;
+      z-index: 1;
+      padding-left: 0;
+      padding-right: 0;
+      background: transparent;
+    }
+    html[data-theme="cctv"] .split-content h1 {
+      width: 50%;
+      margin-left: 50%;
+    }
+    html[data-theme="cctv"] .marquee-row {
+      background: transparent;
+      border-top-color: var(--ink-soft);
+    }
+
+    @media (max-width: 800px) {
+      .site-footer { flex-wrap: wrap; row-gap: 0.4rem; }
+      .theme-switch {
+        position: static;
+        transform: none;
+        order: -1;
+        width: 100%;
+        justify-content: center;
+      }
+      .split-hero { padding-bottom: 5rem; }
+      .split-content { min-height: calc(50vh - 4rem); }
+      html[data-theme="cctv"] .split-content { margin-top: 50vh; }
+      html[data-theme="cctv"] .split-content h1 { width: 100%; margin-left: 0; }
+    }
+  </style>
+  <script>
+    // Pick the landing page before first paint: #aqua / #cctv in the URL, else last choice, else original
+    (function () {
+      var names = ['original', 'aqua', 'cctv'], t = location.hash.slice(1);
+      if (names.indexOf(t) < 0) { try { t = localStorage.getItem('landing'); } catch (e) {} }
+      document.documentElement.dataset.theme = names.indexOf(t) < 0 ? 'original' : t;
+    })();
+  </script>
 </head>
 <body class="home">
 
@@ -20,7 +116,7 @@
 
   <div class="split-hero">
     <div class="split-video">
-      <video src="chroma_diff_cowrie_zoom.mp4" autoplay muted loop playsinline></video>
+      <video autoplay muted loop playsinline></video>
     </div>
 
     <div class="split-content">
@@ -64,8 +160,74 @@
 
   <footer class="site-footer">
     <span>&copy; 2026 ARINZE</span>
+    <div class="theme-switch" role="group" aria-label="Landing page">
+      <button type="button" data-set="original">Original</button>
+      <button type="button" data-set="aqua">Aqua</button>
+      <button type="button" data-set="cctv">CCTV</button>
+    </div>
     <div class="footer-right"><a href="https://instagram.com/anyarinze" target="_blank" rel="noopener">@anyarinze</a><a href="mailto:contact@anyarinze.com">contact@anyarinze.com</a></div>
   </footer>
+
+  <script>
+    // Each landing page tries its files in order until one plays
+    const VIDEOS = {
+      original: ['chroma_diff_cowrie_zoom.mp4'],
+      aqua: ['ludo_simple_small.mp4'],
+      cctv: [
+        'https://media.anyarinze.com/live/IMG_2954.mp4',
+        'https://media.anyarinze.com/live/IMG_2954.MOV',
+        'cctv_small.mp4'
+      ]
+    };
+    const root = document.documentElement;
+    const video = document.querySelector('.split-video video');
+    const buttons = document.querySelectorAll('.theme-switch button');
+    let queue = [];
+
+    function playNext() {
+      if (!queue.length) return;
+      video.src = queue.shift();
+      const p = video.play();
+      if (p && p.catch) p.catch(() => {});
+    }
+    video.addEventListener('error', playNext);
+
+    function setTheme(name) {
+      root.dataset.theme = name;
+      buttons.forEach(b => b.setAttribute('aria-pressed', b.dataset.set === name));
+      queue = VIDEOS[name].slice();
+      playNext();
+      fitMarquees();
+    }
+
+    // Repeat the sliding titles until they span the row, keeping the original speed
+    document.querySelectorAll('.marquee-track').forEach(t => {
+      t.dataset.base = t.innerHTML;
+    });
+    function fitMarquees() {
+      document.querySelectorAll('.marquee-track').forEach(t => {
+        t.innerHTML = t.dataset.base;
+        const half = t.scrollWidth / 2;
+        const n = Math.max(1, Math.ceil(t.parentElement.clientWidth / half));
+        for (let i = 1; i < n; i++) t.insertAdjacentHTML('beforeend', t.dataset.base);
+        Array.from(t.children).slice(6).forEach(a => {
+          a.setAttribute('aria-hidden', 'true');
+          a.tabIndex = -1;
+        });
+        t.style.animationDuration = 22 * n + 's';
+      });
+    }
+
+    buttons.forEach(b => b.addEventListener('click', () => {
+      const name = b.dataset.set;
+      try { localStorage.setItem('landing', name); } catch (e) {}
+      history.replaceState(null, '', name === 'original' ? location.pathname : '#' + name);
+      setTheme(name);
+    }));
+    window.addEventListener('resize', fitMarquees);
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitMarquees);
+    setTheme(root.dataset.theme);
+  </script>
 
 </body>
 </html>
