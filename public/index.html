@@ -42,13 +42,13 @@
 
     /* ---------- 3. CCTV: green-tinted black, with text greens sampled from the CCTV footage ---------- */
     html[data-theme="cctv"] {
-      --bg: #060b08;
-      --border: #1d3227;
-      --ink-soft: #76c5a0;
-      --ink: #abdab2;
+      --bg: #020403;
+      --border: #0e1a14;
+      --ink-soft: #55906f;
+      --ink: #86b592;
     }
     html[data-theme="cctv"] .split-video { background: var(--bg); }
-    html[data-theme="cctv"] .marquee-row { border-top-color: #35574a; }
+    html[data-theme="cctv"] .marquee-row { border-top-color: #1b2f25; }
     /* Slow endless spin around the TVs; as wide as the screen's diagonal so corners never show */
     html[data-theme="cctv"] .split-video video {
       position: absolute;
@@ -95,6 +95,21 @@
     html:is([data-theme="aqua"], [data-theme="cctv"]) .marquee-row {
       background: transparent;
     }
+
+    /* Matrix text: the canvas draws the characters over the real words */
+    .matrix {
+      display: none;
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 2;
+      pointer-events: none;
+    }
+    html[data-theme="cctv"] .matrix { display: block; }
+    html[data-theme="cctv"] .split-content h1 { font-size: clamp(4.6rem, 10.5vw, 11rem); margin-bottom: 0.5rem; }
+    html[data-theme="cctv"] .marquee-track a { font-size: clamp(1.75rem, 3vw, 3rem); font-weight: 700; }
+    html[data-theme="cctv"].matrix-on :is(h1, .marquee-track a) { color: transparent; text-shadow: none; }
 
     /* Liquid glass: the canvas draws the glass between the video and the text */
     .glass {
@@ -146,7 +161,7 @@
       }
       .split-hero { padding-bottom: 5rem; }
       .split-content { min-height: calc(50vh - 4rem); }
-      html[data-theme="cctv"] .split-content { margin-top: 50vh; }
+      html[data-theme="cctv"] .split-content { margin-top: calc(50vh - 3.5rem); }
       html:is([data-theme="aqua"], [data-theme="cctv"]) .split-content h1 { width: 100%; margin-left: 0; }
       html[data-theme="aqua"] body.home { overflow: hidden; height: 100svh; }
       html[data-theme="aqua"] .split-hero { height: 100svh; }
@@ -220,6 +235,7 @@
   </div>
 
   <canvas class="glass" aria-hidden="true"></canvas>
+  <canvas class="matrix" aria-hidden="true"></canvas>
 
   <footer class="site-footer">
     <span>&copy; 2026 ARINZE</span>
@@ -262,6 +278,7 @@
       playNext();
       fitMarquees();
       glass.toggle(name === 'aqua');
+      matrix.toggle(name === 'cctv');
     }
 
     // ---------- Liquid glass (Aqua) ----------
@@ -393,4 +410,421 @@
 
       function program(frag, names) {
         const p = gl.createProgram();
-        [[gl.VERTEX_SHADER, VERT], [gl.FRAGMENT_SHADER,
+        [[gl.VERTEX_SHADER, VERT], [gl.FRAGMENT_SHADER, frag]].forEach(([type, src]) => {
+          const s = gl.createShader(type);
+          gl.shaderSource(s, src);
+          gl.compileShader(s);
+          gl.attachShader(p, s);
+        });
+        gl.linkProgram(p);
+        if (!gl.getProgramParameter(p, gl.LINK_STATUS)) return null;
+        const u = {};
+        names.forEach(n => { u[n] = gl.getUniformLocation(p, n); });
+        return { p, u };
+      }
+      const blur = program(BLUR, ['uSrc', 'uStep', 'uOut']);
+      const main = program(GLASS, ['uVideo', 'uBlur', 'uTitle', 'uSize', 'uCover', 'uDpr', 'uEdge', 'uTitleBox', 'uBox', 'uMat']);
+      if (!blur || !main) return off;
+
+      function texture() {
+        const t = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, t);
+        [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR],
+         [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]
+          .forEach(([k, v]) => gl.texParameteri(gl.TEXTURE_2D, k, v));
+        return t;
+      }
+      const BW = 256, BH = 144;
+      const videoTex = texture(), titleTex = texture();
+      const passes = [0, 1].map(() => {
+        const tex = texture(), fb = gl.createFramebuffer();
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, BW, BH, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+        return { tex, fb };
+      });
+
+      // Distance from every pixel to the nearest edge of the title
+      function edt(f, w, h) {
+        const n = Math.max(w, h), v = new Uint32Array(n), z = new Float64Array(n + 1), g = new Float64Array(n);
+        const line = (o, s, len) => {
+          for (let q = 0; q < len; q++) g[q] = f[o + q * s];
+          let k = 0;
+          v[0] = 0; z[0] = -1e20; z[1] = 1e20;
+          for (let q = 1; q < len; q++) {
+            let x;
+            do {
+              const r = v[k];
+              x = (g[q] - g[r] + q * q - r * r) / (q - r) / 2;
+            } while (x <= z[k] && --k > -1);
+            k++;
+            v[k] = q; z[k] = x; z[k + 1] = 1e20;
+          }
+          for (let q = 0, j = 0; q < len; q++) {
+            while (z[j + 1] < q) j++;
+            f[o + q * s] = g[v[j]] + (q - v[j]) * (q - v[j]);
+          }
+        };
+        for (let x = 0; x < w; x++) line(x, w, h);
+        for (let y = 0; y < h; y++) line(y * w, 1, w);
+      }
+
+      const h1 = document.querySelector('h1');
+      let titleBox = [0, 0, 1, 1], edge = 8;
+      function buildTitle() {
+        const S = 2, PAD = 44, cs = getComputedStyle(h1);
+        const range = document.createRange();
+        range.selectNodeContents(h1);
+        const r = range.getBoundingClientRect();
+        const w = Math.ceil((r.width + PAD * 2) * S), h = Math.ceil((r.height + PAD * 2) * S);
+        const c = document.createElement('canvas');
+        c.width = w; c.height = h;
+        const x = c.getContext('2d', { willReadFrequently: true });
+        x.scale(S, S);
+        x.font = cs.fontWeight + ' ' + cs.fontSize + ' ' + cs.fontFamily;
+        if ('letterSpacing' in x) x.letterSpacing = cs.letterSpacing;
+        const m = x.measureText(h1.textContent);
+        const asc = m.fontBoundingBoxAscent, desc = m.fontBoundingBoxDescent;
+        x.fillText(h1.textContent, PAD, PAD + (r.height - asc - desc) / 2 + asc);
+        const px = x.getImageData(0, 0, w, h).data, N = w * h;
+        const outer = new Float64Array(N), inner = new Float64Array(N);
+        for (let i = 0; i < N; i++) {
+          const a = px[i * 4 + 3] / 255, d = 0.5 - a;
+          outer[i] = a === 1 ? 0 : a === 0 ? 1e20 : Math.max(0, d) ** 2;
+          inner[i] = a === 1 ? 1e20 : a === 0 ? 0 : Math.max(0, -d) ** 2;
+        }
+        edt(outer, w, h);
+        edt(inner, w, h);
+        let f = new Float32Array(N);
+        for (let i = 0; i < N; i++) f[i] = (Math.sqrt(outer[i]) - Math.sqrt(inner[i])) / S;
+        edge = parseFloat(cs.fontSize) * 0.072;
+        // A light smooth rounds the corners slightly, like poured glass
+        const smooth = (src, s, rad) => {
+          const out = src.slice(), len = s === 1 ? w : h, lines = s === 1 ? h : w, step = s === 1 ? w : 1;
+          for (let l = 0; l < lines; l++) {
+            let sum = 0;
+            const at = q => src[l * step + Math.min(len - 1, Math.max(0, q)) * s];
+            for (let q = -rad; q <= rad; q++) sum += at(q);
+            for (let q = 0; q < len; q++) {
+              out[l * step + q * s] = sum / (rad * 2 + 1);
+              sum += at(q + rad + 1) - at(q - rad);
+            }
+          }
+          return out;
+        };
+        const melt = Math.max(2, Math.round(edge * 0.4 * S));
+        for (let k = 0; k < 2; k++) f = smooth(smooth(f, 1, 1), w, 1);
+        let g = f;
+        for (let k = 0; k < 3; k++) g = smooth(smooth(g, 1, melt), w, melt);
+        const both = new Float32Array(N * 2);
+        for (let i = 0; i < N; i++) { both[i * 2] = f[i]; both[i * 2 + 1] = g[i]; }
+        gl.activeTexture(gl.TEXTURE2);
+        gl.bindTexture(gl.TEXTURE_2D, titleTex);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG16F, w, h, 0, gl.RG, gl.FLOAT, both);
+        titleBox = [r.left - PAD, r.top - PAD, w / S, h / S];
+      }
+
+      const $ = s => document.querySelector(s);
+      const nav = $('.site-nav'), foot = $('.site-footer');
+      const rows = Array.from(document.querySelectorAll('.marquee-row'));
+      const boxes = new Float32Array(24), mats = new Float32Array(24);
+      let on = false, raf = 0, dirty = true, dpr = 1, hovered = null, drop = null, last = 0;
+
+      function put(i, l, t, w, h, radius, edge, tone, alpha) {
+        boxes.set([l + w / 2, t + h / 2, w / 2, h / 2], i * 4);
+        mats.set([Math.min(radius, w / 2, h / 2), edge, tone, alpha], i * 4);
+      }
+
+      // A small lens that glides to whichever link is under the pointer
+      function lens(dt) {
+        const r = hovered && hovered.isConnected ? hovered.getBoundingClientRect() : null;
+        if (r) {
+          const inRow = !!hovered.closest('.marquee-row'), range = document.createRange();
+          range.selectNodeContents(hovered);
+          const b = range.getBoundingClientRect(), x = inRow ? 16 : 13, y = inRow ? 5 : 6;
+          const to = [b.left - x, b.top - y, b.width + x * 2, b.height + y * 2];
+          if (!drop || drop.a < 0.02) drop = { v: to, a: drop ? drop.a : 0 };
+          const k = 1 - Math.exp(-dt / 70);
+          drop.v = drop.v.map((n, i) => n + (to[i] - n) * k);
+        }
+        if (!drop) return;
+        drop.a += ((r ? 1 : 0) - drop.a) * (1 - Math.exp(-dt / 90));
+        put(5, ...drop.v, 99, 9, 0.16, drop.a);
+      }
+
+      function frame(now) {
+        raf = on ? requestAnimationFrame(frame) : 0;
+        if (!on || video.readyState < 2 || !video.videoWidth) return;
+        const W = innerWidth, H = innerHeight;
+        if (dirty) {
+          dirty = false;
+          dpr = Math.min(devicePixelRatio || 1, 2);
+          canvas.width = Math.round(W * dpr);
+          canvas.height = Math.round(H * dpr);
+          buildTitle();
+        }
+
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, videoTex);
+        try { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video); } catch (e) { return; }
+
+        gl.useProgram(blur.p);
+        gl.uniform1i(blur.u.uSrc, 0);
+        gl.uniform2f(blur.u.uOut, BW, BH);
+        gl.viewport(0, 0, BW, BH);
+        [[videoTex, 1.2 / BW, 0], [passes[0].tex, 0, 1.2 / BH]].forEach(([src, sx, sy], i) => {
+          gl.bindTexture(gl.TEXTURE_2D, src);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, passes[i].fb);
+          gl.uniform2f(blur.u.uStep, sx, sy);
+          gl.drawArrays(gl.TRIANGLES, 0, 3);
+        });
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.viewport(0, 0, canvas.width, canvas.height);
+
+        [nav, foot].forEach((el, i) => {
+          const b = el.getBoundingClientRect();
+          put(i, b.left, b.top, b.width, b.height, 30, 16, 0.40, 1);
+        });
+        rows.forEach((el, i) => {
+          const b = el.getBoundingClientRect();
+          put(2 + i, b.left - 60, b.top, b.width + 120, b.height, 24, 17, 0.20, 1);
+        });
+        const s = $('.theme-switch [aria-pressed="true"]').getBoundingClientRect();
+        put(4, s.left, s.top, s.width, s.height, 99, 8, 0.17, 1);
+        lens(Math.min(now - last, 100));
+        last = now;
+
+        const k = Math.max(W / video.videoWidth, H / video.videoHeight), u = main.u;
+        gl.useProgram(main.p);
+        [videoTex, passes[1].tex, titleTex].forEach((t, i) => {
+          gl.activeTexture(gl.TEXTURE0 + i);
+          gl.bindTexture(gl.TEXTURE_2D, t);
+        });
+        gl.uniform1i(u.uVideo, 0);
+        gl.uniform1i(u.uBlur, 1);
+        gl.uniform1i(u.uTitle, 2);
+        gl.uniform2f(u.uSize, W, H);
+        gl.uniform2f(u.uCover, W / (video.videoWidth * k), H / (video.videoHeight * k));
+        gl.uniform1f(u.uDpr, dpr);
+        gl.uniform1f(u.uEdge, edge);
+        gl.uniform4f(u.uTitleBox, ...titleBox);
+        gl.uniform4fv(u.uBox, boxes);
+        gl.uniform4fv(u.uMat, mats);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        root.classList.add('glass-on');
+      }
+
+      if (matchMedia('(hover: hover)').matches) {
+        document.addEventListener('pointerover', e => { hovered = e.target.closest('.site-nav a, .site-footer a, .marquee-track a, .theme-switch button'); });
+        root.addEventListener('pointerleave', () => { hovered = null; });
+      }
+      canvas.addEventListener('webglcontextlost', () => { on = false; root.classList.remove('glass-on'); });
+
+      return {
+        redraw() { dirty = true; },
+        toggle(v) {
+          on = v;
+          dirty = true;
+          root.classList.remove('glass-on');
+          if (on && !raf) raf = requestAnimationFrame(frame);
+        }
+      };
+    })();
+
+    // ---------- Matrix text (CCTV) ----------
+    // Each word is packed with small ASCII characters in a few sizes, then code rains through it.
+    // The real text stays underneath, invisible, so links and screen readers still work.
+    const matrix = (() => {
+      const canvas = document.querySelector('.matrix'), x = canvas.getContext('2d');
+      const GLYPHS = '01234567890123456789ABCDEFGHJKLMNPRSTUVXYZ#$%&*+=<>/?:;';
+      const TONES = ['#0f7a37', '#17a048', '#22c65a', '#35e36d', '#78f79c', '#e2ffe9'];
+      const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const h1 = document.querySelector('h1');
+      const rows = Array.from(document.querySelectorAll('.marquee-row'));
+      let on = false, raf = 0, dirty = true, dpr = 1, hovered = null, words = {}, sheets = {}, links = [];
+
+      const hash = n => { const s = Math.sin(n * 127.1) * 43758.5453; return s - Math.floor(s); };
+
+      // One sprite sheet per character size: glyphs across, brightness down
+      function sheet(size) {
+        const key = size.toFixed(1);
+        if (sheets[key]) return sheets[key];
+        const cell = Math.ceil(size * 1.9 * dpr), c = document.createElement('canvas');
+        c.width = cell * GLYPHS.length;
+        c.height = cell * TONES.length;
+        const g = c.getContext('2d');
+        g.font = '700 ' + size * 1.16 * dpr + 'px ui-monospace, Menlo, Consolas, monospace';
+        g.textAlign = 'center';
+        g.textBaseline = 'middle';
+        TONES.forEach((tone, j) => {
+          g.fillStyle = tone;
+          g.shadowColor = '#2fdc66';
+          g.shadowBlur = j > 3 ? size * 0.45 * dpr : 0;
+          for (let i = 0; i < GLYPHS.length; i++) g.fillText(GLYPHS[i], (i + 0.5) * cell, (j + 0.53) * cell);
+        });
+        return (sheets[key] = { c, cell });
+      }
+
+      // Pack a word with characters: a few large ones where they fit, small ones everywhere else
+      function pack(el, sizes) {
+        const cs = getComputedStyle(el), range = document.createRange();
+        range.selectNodeContents(el);
+        const r = range.getBoundingClientRect(), text = el.textContent, S = 2;
+        const w = Math.ceil(r.width * S), h = Math.ceil(r.height * S);
+        const c = document.createElement('canvas');
+        c.width = w; c.height = h;
+        const g = c.getContext('2d', { willReadFrequently: true });
+        g.scale(S, S);
+        g.font = cs.fontWeight + ' ' + cs.fontSize + ' ' + cs.fontFamily;
+        if ('letterSpacing' in g) g.letterSpacing = cs.letterSpacing;
+        const m = g.measureText(text), asc = m.fontBoundingBoxAscent, desc = m.fontBoundingBoxDescent;
+        g.fillText(text, 0, (r.height - asc - desc) / 2 + asc);
+        const px = g.getImageData(0, 0, w, h).data, W = w + 1;
+        const sum = new Float64Array(W * (h + 1));
+        for (let v = 0; v < h; v++) for (let u = 0, run = 0; u < w; u++) {
+          run += px[(v * w + u) * 4 + 3] / 255;
+          sum[(v + 1) * W + u + 1] = sum[v * W + u + 1] + run;
+        }
+        const used = new Uint8Array(w * h), cells = [];
+        const area = (a, b, cw, ch) => (sum[(b + ch) * W + a + cw] - sum[b * W + a + cw] - sum[(b + ch) * W + a] + sum[b * W + a]) / (cw * ch);
+        const free = (a, b, cw, ch) => {
+          for (let v = b; v < b + ch; v += 2) for (let u = a; u < a + cw; u += 2) if (used[v * w + u]) return false;
+          return true;
+        };
+        sizes.forEach((size, k) => {
+          const last = k === sizes.length - 1;
+          const cw = Math.round(size * 0.7 * S), ch = Math.round(size * 0.92 * S);
+          const du = last ? 1 : 3, dv = last ? 1 : 3;
+          for (let v = 0; v + ch <= h; v += dv) for (let u = 0; u + cw <= w; u += du) {
+            if (area(u, v, cw, ch) < (last ? 0.5 : 0.92)) continue;
+            if (!last && hash(u * 3.7 + v * 91.3 + k) > 0.16) continue;
+            if (!free(u, v, cw, ch)) continue;
+            for (let q = v; q < v + ch; q++) used.fill(1, q * w + u, q * w + u + cw);
+            const id = cells.length + 1;
+            cells.push({ x: (u + cw / 2) / S, y: (v + ch / 2) / S, size, a: hash(id), b: hash(id + 0.37) });
+            u += cw - du;
+          }
+        });
+        // Dim green letter shape behind the characters keeps the word readable over the video
+        const back = document.createElement('canvas'), pad = 14;
+        back.width = w + pad * 2 * S; back.height = h + pad * 2 * S;
+        const k = back.getContext('2d');
+        k.shadowColor = 'rgba(0, 6, 2, 0.95)';
+        k.shadowBlur = 9 * S;
+        for (let i = 0; i < 2; i++) k.drawImage(c, pad * S, pad * S);
+        k.shadowColor = 'transparent';
+        k.globalCompositeOperation = 'source-atop';
+        k.fillStyle = '#0a3d18';
+        k.fillRect(0, 0, back.width, back.height);
+        return { cells, h: r.height, back, pad, bw: back.width / S, bh: back.height / S };
+      }
+
+      function build() {
+        dirty = false;
+        dpr = Math.min(devicePixelRatio || 1, 2);
+        canvas.width = Math.round(innerWidth * dpr);
+        canvas.height = Math.round(innerHeight * dpr);
+        words = {}; sheets = {}; links = [];
+        const big = parseFloat(getComputedStyle(h1).fontSize);
+        const s = Math.max(4.6, Math.min(7.5, big * 0.042));
+        words.title = pack(h1, [s * 2.3, s * 1.6, s * 1.2, s]);
+        rows.forEach(row => {
+          const track = row.firstElementChild, left = track.getBoundingClientRect().left;
+          Array.from(track.children).forEach(a => {
+            const key = a.textContent, z = parseFloat(getComputedStyle(a).fontSize);
+            if (!words[key]) { const q = Math.max(3.8, z * 0.105); words[key] = pack(a, [q * 1.7, q * 1.3, q]); }
+            const range = document.createRange();
+            range.selectNodeContents(a);
+            const b = range.getBoundingClientRect();
+            links.push({ a, track, key, dx: b.left - left, w: b.width, dy: b.top - row.getBoundingClientRect().top, row });
+          });
+        });
+      }
+
+      function draw(word, left, top, t, seed, boost) {
+        x.drawImage(word.back, left - word.pad, top - word.pad, word.bw, word.bh);
+        const drop = Math.max(word.h, 60);
+        for (const c of word.cells) {
+          // Rain: each column falls at its own speed, bright at the head and fading behind it
+          const col = Math.floor(c.x / 7) + seed * 57;
+          const p = t * (0.22 + hash(col) * 0.38) + hash(col + 0.5) * 7 - c.y / drop * 0.8;
+          const f = p - Math.floor(p);
+          let tone = f > 0.965 ? 5 : f > 0.86 ? 4 : f > 0.6 ? 3 : f > 0.3 ? 2 : 1;
+          if (c.b > 0.93) tone = Math.max(0, tone - 1);
+          tone = Math.min(5, tone + boost);
+          const g = Math.floor(hash(Math.floor(t * (0.6 + c.a * 5) + c.b * 9) + c.a * 311) * GLYPHS.length);
+          const s = sheet(c.size), d = s.cell / dpr;
+          x.drawImage(s.c, g * s.cell, tone * s.cell, s.cell, s.cell, left + c.x - d / 2, top + c.y - d / 2, d, d);
+        }
+      }
+
+      function frame(now) {
+        raf = on ? requestAnimationFrame(frame) : 0;
+        if (!on) return;
+        if (dirty) build();
+        const t = still ? 4 : now / 1000;
+        x.setTransform(dpr, 0, 0, dpr, 0, 0);
+        x.clearRect(0, 0, innerWidth, innerHeight);
+        const range = document.createRange();
+        range.selectNodeContents(h1);
+        const r = range.getBoundingClientRect();
+        draw(words.title, r.left, r.top, t, 0, 0);
+        const lefts = new Map(), tops = new Map();
+        rows.forEach(row => {
+          lefts.set(row.firstElementChild, row.firstElementChild.getBoundingClientRect().left);
+          tops.set(row, row.getBoundingClientRect().top);
+        });
+        links.forEach((l, i) => {
+          const left = lefts.get(l.track) + l.dx;
+          if (left > innerWidth || left + l.w < 0) return;
+          draw(words[l.key], left, tops.get(l.row) + l.dy, t, i % 6 + 1, hovered === l.a ? 2 : 0);
+        });
+        root.classList.add('matrix-on');
+      }
+
+      document.addEventListener('pointerover', e => { hovered = e.target.closest('.marquee-track a'); });
+
+      return {
+        redraw() { dirty = true; },
+        toggle(v) {
+          on = v;
+          dirty = true;
+          root.classList.remove('matrix-on');
+          if (on && !raf) raf = requestAnimationFrame(frame);
+        }
+      };
+    })();
+
+    // Repeat the sliding titles until they span the row, keeping the original speed
+    document.querySelectorAll('.marquee-track').forEach(t => {
+      t.dataset.base = t.innerHTML;
+    });
+    function fitMarquees() {
+      document.querySelectorAll('.marquee-track').forEach(t => {
+        t.innerHTML = t.dataset.base;
+        const half = t.scrollWidth / 2;
+        const n = Math.max(1, Math.ceil(t.parentElement.clientWidth / half));
+        for (let i = 1; i < n; i++) t.insertAdjacentHTML('beforeend', t.dataset.base);
+        Array.from(t.children).slice(6).forEach(a => {
+          a.setAttribute('aria-hidden', 'true');
+          a.tabIndex = -1;
+        });
+        t.style.animationDuration = 22 * n + 's';
+      });
+      glass.redraw();
+      matrix.redraw();
+    }
+
+    buttons.forEach(b => b.addEventListener('click', () => {
+      const name = b.dataset.set;
+      try { localStorage.setItem('landing', name); } catch (e) {}
+      history.replaceState(null, '', name === 'original' ? location.pathname : '#' + name);
+      setTheme(name);
+    }));
+    window.addEventListener('resize', fitMarquees);
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitMarquees);
+    setTheme(root.dataset.theme);
+  </script>
+
+</body>
+</html>
